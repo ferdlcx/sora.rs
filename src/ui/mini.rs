@@ -31,6 +31,8 @@ use crate::theme::{self, icon};
 /// The strip when first opened. It's as tall as its contents; the width goes from
 /// `MIN_W` to `MAX_W` by its sides.
 pub const SIZE: Vec2 = vec2(400.0, 112.0);
+/// Height added below the strip's player row while its lyrics panel is open.
+const STRIP_LYRICS_H: f32 = 112.0;
 const MIN_W: f32 = 330.0;
 const MAX_W: f32 = 720.0;
 /// Kept above other windows until unpinned.
@@ -143,7 +145,7 @@ mod shape {
     fn restore_msg() -> u32 {
         static MSG: OnceLock<u32> = OnceLock::new();
         // SAFETY: a constant, NUL-terminated name.
-        *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("ytm-rs mini player restore")) })
+        *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("ytm-hires mini player restore")) })
     }
 
     pub fn init(hwnd: *mut std::ffi::c_void) {
@@ -398,6 +400,45 @@ impl Place {
     }
 }
 
+/// Height of the strip mini player with its lyrics panel on or off.
+fn strip_height_for(lyrics: bool) -> f32 {
+    if lyrics { SIZE.y + STRIP_LYRICS_H } else { SIZE.y }
+}
+
+/// Outer window top (physical pixels) after toggling the strip's lyrics panel by `delta_h`
+/// (`> 0` opening, `< 0` closing). Near the bottom of `area`, the bottom edge stays anchored
+/// clear of the taskbar; elsewhere the top player row stays under the pointer.
+fn strip_toggle_y(outer_top: f32, outer_h: f32, area: (f32, f32), delta_h: f32, margin: f32) -> f32 {
+    let (area_top, area_bottom) = area;
+    let outer_bottom = outer_top + outer_h;
+    if delta_h > 0.0 {
+        let keep = (area_bottom - outer_bottom).clamp(0.0, margin);
+        let limit = area_bottom - keep;
+        if outer_bottom + delta_h <= limit {
+            outer_top.round()
+        } else {
+            (limit - (outer_h + delta_h)).max(area_top).round()
+        }
+    } else {
+        let new_h = (outer_h + delta_h).max(1.0);
+        if area_bottom - outer_bottom <= margin + 4.0 {
+            (outer_bottom - new_h).max(area_top).round()
+        } else {
+            outer_top.round()
+        }
+    }
+}
+
+/// Saved outer `y` for the strip's player-only `Place`: folds an expanded bottom-anchored
+/// strip back to its corner origin so opening later with lyrics off lands in the corner.
+fn strip_base_y(outer_top: f32, outer_h: f32, area_bottom: f32, extra_h: f32, margin: f32) -> f32 {
+    if extra_h > 0.0 && area_bottom - (outer_top + outer_h) <= margin + 4.0 {
+        (outer_top + extra_h).round()
+    } else {
+        outer_top.round()
+    }
+}
+
 /// The strip's first place: the bottom right of `area` (physical pixels), clear of its
 /// edges, for a window with `frame` (points) around its inside. A point is `scale`
 /// times `zoom` pixels.
@@ -536,6 +577,10 @@ pub struct Mini {
     lyric_lines: Option<crate::lyrics::Lyrics>,
     /// The line being sung's block height, for the card's one-line window.
     lyric_h: f32,
+    /// The strip's (and picture in picture's) lyrics view.
+    strip_lyric_view: super::karaoke::View,
+    strip_lyric_key: u64,
+    strip_lyric_lines: Option<crate::lyrics::Lyrics>,
     /// When the right-edge volume hint last showed (app time, s).
     volume_at: f64,
     /// When the card last had the pointer: its chrome shows while it does, and a moment
@@ -626,6 +671,9 @@ impl Mini {
             lyric_key: 0,
             lyric_lines: None,
             lyric_h: 0.0,
+            strip_lyric_view: Default::default(),
+            strip_lyric_key: 0,
+            strip_lyric_lines: None,
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
             place: get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
@@ -783,10 +831,56 @@ impl Mini {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(PILL_WINDOW));
     }
 
-    /// Where the pill is, for its window at `p`: lower down while the card has lifted it.
-    fn pill_place(&self, p: Place, ppp: f32) -> Place {
-        let y = if self.lifted { p.y + travel(ppp) } else { p.y };
-        clamp_size(Place { y, ..p })
+    /// Where the mini player's base window is, for its window at `p`: lower down while the
+    /// pill's card has lifted it, or while the strip's lyrics panel expanded upwards from
+    /// the bottom edge.
+    fn saved_place(&self, p: Place, frame: Vec2, ppp: f32) -> Place {
+        if pill_active() {
+            let y = if self.lifted { p.y + travel(ppp) } else { p.y };
+            return clamp_size(Place { y, ..p });
+        }
+        if !video_active()
+            && p.h > SIZE.y + 1.0
+            && std::env::var_os("YTM_BACKGROUND").is_none()
+            && let Some(area) = (self.screens.work_area)()
+        {
+            let px = p.scale * p.zoom;
+            let outer_h = (p.h + frame.y) * px;
+            let extra_h = (p.h - SIZE.y) * px;
+            let y = strip_base_y(p.y, outer_h, area.bottom(), extra_h, MARGIN * p.scale);
+            return clamp_size(Place { y, ..p });
+        }
+        clamp_size(p)
+    }
+
+    fn strip_height(&self) -> f32 {
+        strip_height_for(self.lyrics)
+    }
+
+    fn strip_target(&self, target: Place, frame: Vec2) -> Place {
+        if !self.lyrics || video_active() || pill_active() {
+            return target;
+        }
+        let h = self.strip_height();
+        if std::env::var_os("YTM_BACKGROUND").is_some() {
+            return Place { h, ..target };
+        }
+        let Some(area) = (self.screens.work_area)() else {
+            return Place { h, ..target };
+        };
+        let px = target.scale * target.zoom;
+        let outer_h = (SIZE.y + frame.y) * px;
+        let delta_h = (STRIP_LYRICS_H * px).round();
+        let y = strip_toggle_y(target.y, outer_h, (area.top(), area.bottom()), delta_h, MARGIN * target.scale);
+        Place { y, h, ..target }
+    }
+
+    fn target_size(&self, target: Place, zoom: f32, mini: bool) -> Vec2 {
+        let mut size = go_size(target, zoom, mini);
+        if mini && !video_active() && !pill_active() {
+            size.y = self.strip_height();
+        }
+        size
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
@@ -963,6 +1057,36 @@ impl Mini {
         }
     }
 
+    pub fn lyrics_on(&self) -> bool {
+        self.lyrics
+    }
+
+    pub fn set_lyrics(&mut self, ctx: &egui::Context, on: bool) {
+        if self.lyrics == on {
+            return;
+        }
+        self.lyrics = on;
+        if self.showing() && !video_active() && !pill_active() {
+            let ppp = ctx.pixels_per_point();
+            let scale = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or_else(|| ppp / ctx.zoom_factor());
+            if std::env::var_os("YTM_BACKGROUND").is_none()
+                && let (Some(outer), Some(area)) = (ctx.input(|i| i.viewport().outer_rect), (self.screens.work_area)())
+            {
+                let delta_h = (if on { STRIP_LYRICS_H } else { -STRIP_LYRICS_H } * ppp).round();
+                let old_y = (outer.min.y * ppp).round();
+                let new_y = strip_toggle_y(old_y, (outer.height() * ppp).round(), (area.top(), area.bottom()), delta_h, MARGIN * scale);
+                if (new_y - old_y).abs() >= 1.0 {
+                    crate::fullscreen::move_window((outer.min.x * ppp).round() as i32, new_y as i32);
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(outer.min.x, new_y / ppp)));
+                }
+            }
+            self.limits(ctx, true);
+            let w = ctx.content_rect().width().clamp(MIN_W, MAX_W);
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(w, self.strip_height())));
+        }
+        ctx.request_repaint();
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn sync_spaces(&mut self, frame: &eframe::Frame) {
         use objc2_app_kit::{NSView, NSWindowCollectionBehavior as Behavior};
@@ -1002,7 +1126,7 @@ impl Mini {
             self.limits(ctx, self.on);
             // Nor through a zoom: the strip is asked for its own size again.
             if self.on && !video_active() && !pill_active() && !self.tall && let Some(p) = self.place {
-                ctx.send_viewport_cmd(ViewportCommand::InnerSize(clamp_size(p).size()));
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(clamp_size(p).w, self.strip_height())));
             }
         }
         if self.restored_max.is_some() && self.switch.is_none() && ctx.input(|i| i.viewport().maximized == Some(false)) {
@@ -1019,7 +1143,7 @@ impl Mini {
             && !maximized
             && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
         {
-            let p = self.pill_place(p, ctx.pixels_per_point());
+            let p = self.saved_place(p, frame(ctx), ctx.pixels_per_point());
             self.set_place(p);
         }
         // Full screen fills the monitor whatever the zoom: no minimum then.
@@ -1052,7 +1176,7 @@ impl Mini {
             Step::Resize => Some(self.resize(ctx, to_mini)),
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
                 self.limits(ctx, to_mini);
-                let size = go_size(target, ctx.zoom_factor(), to_mini);
+                let size = self.target_size(target, ctx.zoom_factor(), to_mini);
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
                 Step::Settle(Some(size))
             }),
@@ -1209,11 +1333,12 @@ impl Mini {
                     corner_place(area, frame, scale, ctx.zoom_factor())
                 }
             };
+            let target = self.strip_target(target, frame);
             set_level(ctx, self.pinned);
             self.go(ctx, target, false, true)
         } else {
             if let Some(p) = now_place {
-                let p = self.pill_place(p, ctx.pixels_per_point());
+                let p = self.saved_place(p, full_frame, ctx.pixels_per_point());
                 self.set_place(p);
             }
             (self.tall, self.lifted, self.grown) = (false, false, false);
@@ -1255,7 +1380,7 @@ impl Mini {
             // Points mean another size there: wait for the move to land.
             return Step::Rescale(target);
         }
-        let size = go_size(target, ctx.zoom_factor(), mini);
+        let size = self.target_size(target, ctx.zoom_factor(), mini);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
@@ -1271,7 +1396,12 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(VIDEO_MIN));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(VIDEO_MAX));
         } else if mini {
-            let ((min, max), h) = (width_limits(), if self.tall { CARD_WINDOW.y } else { mini_size().y });
+            let (min, max) = width_limits();
+            let h = if pill_active() {
+                if self.tall { CARD_WINDOW.y } else { PILL_WINDOW.y }
+            } else {
+                self.strip_height()
+            };
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, h)));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, h)));
         } else {
@@ -1295,7 +1425,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
 
     let track = app.current().cloned();
     let pad = 12.0;
-    let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(r.height() - 2.0 * pad - 4.0));
+    let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(SIZE.y - 2.0 * pad - 4.0));
     match &track {
         Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 1.0, 1.0),
         None => {
@@ -1310,10 +1440,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let scope = ui.scope_id();
     // By a key, not the label: the pin's changes, and its focus has to stay.
     let btn_id = move |key: &str| scope.with(("mini-btn", key));
-    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin"].iter().any(|k| btn_id(k) == f));
+    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin", "lyrics"].iter().any(|k| btn_id(k) == f));
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
-    let count = if own_close_button() { 3.0 } else { 2.0 };
+    let count = if own_close_button() { 4.0 } else { 3.0 };
 
     // Title and artists.
     let x0 = art.right() + 12.0;
@@ -1338,7 +1468,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
     }
     let mut bx = r.right() - 6.0;
-    let mut top_btn = |ui: &mut Ui, glyph: char, key: &str, name: &str, close: bool, on: bool| -> bool {
+    let mut top_btn = |ui: &mut Ui, glyph: char, key: &str, name: &str, close: bool, active_fg: Option<Color32>| -> bool {
         let b = Rect::from_min_size(pos2(bx - 28.0, r.top() + 6.0), Vec2::splat(28.0));
         bx -= 30.0;
         let resp = ui.interact(b, btn_id(key), Sense::click());
@@ -1346,15 +1476,15 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         let down = resp.is_pointer_button_down_on();
         let fg = if cfg!(target_os = "macos") {
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), 0.12);
-            theme::text().gamma_multiply(0.84 + 0.16 * h)
+            active_fg.unwrap_or_else(theme::text).gamma_multiply(0.84 + 0.16 * h)
         } else {
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
             if h > 0.0 {
                 let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
                 ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
             }
-            let idle = if on { theme::text() } else { theme::text_dim() };
-            theme::lerp_color(idle, if close { Color32::WHITE } else { theme::text() }, h)
+            let idle = active_fg.unwrap_or_else(theme::text_dim);
+            theme::lerp_color(idle, if close { Color32::WHITE } else { active_fg.unwrap_or_else(theme::text) }, h)
         };
         icon_at(ui, b.center(), glyph, if down { 13.0 } else { 14.0 }, fg.gamma_multiply(reveal));
         if resp.has_focus() {
@@ -1364,15 +1494,20 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         resp.clicked() && (reveal > 0.5 || resp.has_focus())
     };
     // The system's frame has its own close button.
-    if own_close_button() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
+    if own_close_button() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, None) {
         close_window(app, &ctx);
     }
-    if top_btn(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false, false) {
+    if top_btn(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false, None) {
         app.actions.push(Action::Mini(false));
     }
     let pinned = app.mini.pinned;
-    if top_btn(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pinned) {
+    if top_btn(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pinned.then(theme::text)) {
         app.mini.set_pinned(&ctx, !pinned);
+    }
+    let lyrics = app.mini.lyrics;
+    let accent = app.accent_color();
+    if top_btn(ui, icon::MIC_VOCAL, "lyrics", &crate::tr!("player-with-shortcut", action = crate::tr!("settings-lyrics"), key = "L"), false, lyrics.then_some(accent)) {
+        app.mini.set_lyrics(&ctx, !lyrics);
     }
 
     // One group, centred under the text: like, dislike, previous, play, next, volume.
@@ -1451,7 +1586,127 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         toggle_mute(app, ui);
     }
 
+    let panel_top = r.top() + SIZE.y - 4.0;
+    if app.mini.lyrics && r.bottom() - panel_top > 24.0 {
+        let panel = Rect::from_min_max(pos2(r.left(), panel_top), r.max);
+        ui.painter().rect_filled(panel, 0.0, theme::panel(0.10));
+        ui.painter().hline(r.left() + 12.0..=r.right() - 12.0, panel_top, egui::Stroke::new(1.0 / ctx.pixels_per_point(), theme::glass(0.14)));
+        let area = Rect::from_min_max(pos2(r.left() + 14.0, panel_top + 6.0), pos2(r.right() - 14.0, r.bottom() - 8.0));
+        strip_lyrics(app, ui, area, now);
+    }
+
     seek_line(app, ui, r, track.as_ref());
+}
+
+/// Synced karaoke (or scrollable plain) lyrics in the strip's bottom panel, below the player.
+fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, now: f64) {
+    if app.current().is_none() {
+        return;
+    }
+    let message = |ui: &Ui, msg: &str| {
+        let g = widgets::galley(ui, msg, theme::regular(13.0), theme::text_dim(), (area.width() - 24.0).max(20.0));
+        ui.painter().galley(area.center() - g.size() / 2.0, g, theme::text_dim());
+    };
+    let Some((id, set)) = app.lyrics.as_ref() else {
+        return message(ui, crate::tr!("player-loading-lyrics"));
+    };
+    let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else {
+        return message(ui, crate::tr!("player-no-lyrics"));
+    };
+    if lyrics.sync == crate::lyrics::Sync::None {
+        let style = app.lyric_prefs.style(app.look());
+        let weight = app.lyric_prefs.weight.unwrap_or(style.weight);
+        let size = (14.5 * app.lyric_prefs.text_scale).round().clamp(11.0, 26.0);
+        let color = theme::text().gamma_multiply(0.88);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        child.set_clip_rect(area.intersect(ui.clip_rect()));
+        let mut copied = None;
+        egui::ScrollArea::vertical().id_salt(("strip-plain-lyrics", id)).auto_shrink([false, false]).show(&mut child, |ui| {
+            ui.vertical_centered(|ui| {
+                for (i, l) in lyrics.lines.iter().enumerate() {
+                    if l.text.trim().is_empty() {
+                        ui.add_space(size * 0.45);
+                        continue;
+                    }
+                    let font = theme::lyric_font_for(&style.font, weight, size, &l.text);
+                    let resp = ui.add(egui::Label::new(egui::RichText::new(&l.text).font(font).color(color)).sense(Sense::CLICK));
+                    copied = super::karaoke::copy_menu(&resp, lyrics, i).or(copied);
+                    ui.add_space(2.0);
+                }
+            });
+        });
+        super::nowplaying::copied_toast(app, copied);
+        return;
+    }
+    let (roman, trans) = super::nowplaying::decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        "strip".hash(&mut h);
+        id.hash(&mut h);
+        lyrics.provider.key().hash(&mut h);
+        lyrics.unison.hash(&mut h);
+        app.theme_id.hash(&mut h);
+        app.lyric_prefs.look.hash(&mut h);
+        super::nowplaying::hash_roman(&roman, &mut h);
+        trans.hash(&mut h);
+        h.finish()
+    };
+    if app.mini.strip_lyric_key != key || app.mini.strip_lyric_lines.is_none() {
+        app.mini.strip_lyric_key = key;
+        app.mini.strip_lyric_view.reset();
+        app.mini.strip_lyric_lines = Some(lyrics.clone());
+    }
+    let full = app.mini.strip_lyric_lines.as_ref().expect("the strip's lyrics were cached above");
+    let playing = app.playing();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
+    let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
+    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
+    let t = pos - off;
+    let t = credit_due(app, lyrics, t, off).map_or(t, |end| t.max(end + 0.05));
+    let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    line_ui.set_clip_rect(area.intersect(ui.clip_rect()));
+    let frame = super::karaoke::Frame {
+        lyrics: full,
+        key,
+        roman,
+        trans,
+        t,
+        playing,
+        now,
+        rect: area,
+        style: app.lyric_prefs.style(app.look()),
+        accent: app.accent_color(),
+        centered: true,
+        own: super::karaoke::Own {
+            scale: app.lyric_prefs.text_scale,
+            weight: app.lyric_prefs.weight,
+            deco_scale: app.lyric_prefs.deco_scale,
+            size: Some(18.0),
+            anchor: Some(0.5),
+            padding: Some(6.0),
+            ink: theme::light().then_some(Color32::BLACK),
+            follow: false,
+            active_row: false,
+        },
+        fullscreen: false,
+        glass_chip: app.look().app.glass.instrumental,
+        quick_scroll: app.quick_lyric_scroll,
+        soft: true,
+        copy_menu: true,
+    };
+    let mut view = std::mem::take(&mut app.mini.strip_lyric_view);
+    let out = view.show(&mut line_ui, frame);
+    app.mini.strip_lyric_view = view;
+    let seek_at = out.seek.map(|s| s + off + app.audio.status.lyric_latency().as_secs_f64());
+    super::nowplaying::copied_toast(app, out.copied);
+    if let Some(at) = seek_at {
+        app.mini.strip_lyric_view.resume();
+        app.actions.push(Action::Seek(at.max(0.0) as f32));
+    }
+    if out.animating {
+        super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
+    }
 }
 
 /// What's on the play button, `k` times the strip's size: play, pause or a spinner.
@@ -1755,7 +2010,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
             match key {
                 "prev" if enabled => app.prev(),
                 "next" if enabled => app.next(),
-                "lyrics" => app.mini.lyrics = !app.mini.lyrics,
+                "lyrics" => app.mini.set_lyrics(&ctx, !app.mini.lyrics),
                 "card" => app.mini.set_card(&ctx, !in_card),
                 "close" => close_window(app, &ctx),
                 _ => {}
@@ -2132,7 +2387,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let lyrics = app.mini.lyrics;
         let mic = pos2(rt - 110.0, head);
         if button(ui, mic, icon::MIC_VOCAL, 14.0, crate::tr!("settings-lyrics"), lyrics) && enabled {
-            app.mini.lyrics = !lyrics;
+            app.mini.set_lyrics(&ctx, !lyrics);
         }
         match &track {
             Some(t) => card_menu(app, ui, pos2(rt - 144.0, head), t, hovered || menu_open),
@@ -2582,11 +2837,14 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     }
 
     // The controls, while pointed at (or one has the keyboard).
-    let keys = ["prev", "play", "next", "pin", "full", "close"];
+    let keys = ["prev", "play", "next", "lyrics", "pin", "full", "close"];
     let btn_id = |key: &str| egui::Id::unique(("pip-btn", key));
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| keys.iter().any(|k| btn_id(k) == f));
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "pip-controls", over || focused, 0.15);
+    if app.mini.lyrics {
+        pip_lyrics_overlay(app, ui, r, reveal, video.is_some(), now);
+    }
     if reveal <= 0.0 {
         return;
     }
@@ -2630,26 +2888,127 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
 
     // Top right: close (with no system frame to have one), the full window, pin.
     let mut x = r.right() - 22.0;
-    let mut corner = |ui: &mut Ui, glyph: char, key: &str, name: &str| -> bool {
+    let mut corner = |ui: &mut Ui, glyph: char, key: &str, name: &str, fg: Color32| -> bool {
         let resp = btn(ui, pos2(x, r.top() + 22.0), 32.0, key, name);
-        icon_at(ui, pos2(x, r.top() + 22.0), glyph, 16.0, white);
+        icon_at(ui, pos2(x, r.top() + 22.0), glyph, 16.0, fg);
         x -= 36.0;
         live(&resp)
     };
-    if own_close_button() && corner(ui, icon::X, "close", crate::tr!("ui-close")) {
+    if own_close_button() && corner(ui, icon::X, "close", crate::tr!("ui-close"), white) {
         close_window(app, &ctx);
     }
-    if corner(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M")) {
+    if corner(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), white) {
         app.actions.push(Action::Mini(false));
     }
     let pinned = app.mini.pinned;
-    if corner(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }) {
+    if corner(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, white) {
         app.mini.set_pinned(&ctx, !pinned);
+    }
+    let lyrics = app.mini.lyrics;
+    let lyric_fg = if lyrics { app.accent_color().gamma_multiply(reveal) } else { white };
+    if corner(ui, icon::MIC_VOCAL, "lyrics", &crate::tr!("player-with-shortcut", action = crate::tr!("settings-lyrics"), key = "L"), lyric_fg) {
+        app.mini.set_lyrics(&ctx, !lyrics);
     }
 
     let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(r));
     faded.multiply_opacity(reveal);
     seek_line(app, &mut faded, r, track.as_ref());
+}
+
+/// Floating subtitle-style karaoke overlay along the bottom of picture in picture.
+fn pip_lyrics_overlay(app: &mut App, ui: &mut Ui, r: Rect, reveal: f32, video_mode: bool, now: f64) {
+    if app.current().is_none() {
+        return;
+    }
+    let bar_h = (r.height() * 0.22).clamp(36.0, 64.0);
+    let pad_x = (r.width() * 0.04).clamp(10.0, 24.0);
+    let bar = Rect::from_min_max(pos2(r.left() + pad_x, r.bottom() - 12.0 - bar_h), pos2(r.right() - pad_x, r.bottom() - 12.0));
+    let alpha = (1.0 - 0.55 * reveal).clamp(0.25, 1.0);
+    let caption = |ui: &Ui, msg: &str| {
+        if reveal <= 0.05 {
+            return;
+        }
+        let g = widgets::galley(ui, msg, theme::regular(12.5), Color32::WHITE, (bar.width() - 20.0).max(20.0));
+        let pill = Rect::from_center_size(bar.center(), g.size() + vec2(16.0, 8.0));
+        ui.painter().rect_filled(pill, 8.0, Color32::from_black_alpha((150.0 * reveal) as u8));
+        ui.painter().galley(pill.center() - g.size() / 2.0, g, Color32::WHITE.gamma_multiply(0.86 * reveal));
+    };
+    let Some((id, set)) = app.lyrics.as_ref() else {
+        return caption(ui, crate::tr!("player-loading-lyrics"));
+    };
+    let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else {
+        return caption(ui, if video_mode { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") });
+    };
+    if lyrics.sync == crate::lyrics::Sync::None {
+        return caption(ui, crate::tr!("player-lyrics-unsynced"));
+    }
+    let playing = app.playing();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
+    let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
+    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
+    let t = pos - off;
+    let t_ms = (t * 1000.0) as i32;
+    let has_line = lyrics.lines.iter().any(|l| !l.instrumental && !l.text.trim().is_empty() && l.start <= t_ms + 400);
+    if !has_line {
+        return;
+    }
+    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        "pip-overlay".hash(&mut h);
+        id.hash(&mut h);
+        lyrics.provider.key().hash(&mut h);
+        super::nowplaying::hash_roman(&roman, &mut h);
+        h.finish()
+    };
+    if app.mini.strip_lyric_key != key || app.mini.strip_lyric_lines.is_none() {
+        app.mini.strip_lyric_key = key;
+        app.mini.strip_lyric_view.reset();
+        app.mini.strip_lyric_lines = Some(romanized(lyrics, &roman));
+    }
+    let full = app.mini.strip_lyric_lines.as_ref().expect("the pip lyrics were cached above");
+    ui.painter().rect_filled(bar, 10.0, Color32::from_black_alpha((145.0 * alpha) as u8));
+    let area = bar.shrink2(vec2(10.0, 4.0));
+    let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    line_ui.set_clip_rect(area.intersect(ui.clip_rect()));
+    line_ui.multiply_opacity(alpha);
+    let lucid = crate::preset::get("lucid");
+    let frame = super::karaoke::Frame {
+        lyrics: full,
+        key,
+        roman: Vec::new(),
+        trans: Vec::new(),
+        t,
+        playing,
+        now,
+        rect: area,
+        style: &lucid.lyrics,
+        accent: crate::preset::hex(&lucid.accent).unwrap_or(Color32::WHITE),
+        centered: true,
+        own: super::karaoke::Own {
+            scale: app.lyric_prefs.text_scale,
+            weight: app.lyric_prefs.weight,
+            deco_scale: 1.0,
+            size: Some(15.0),
+            anchor: Some(0.5),
+            padding: Some(0.0),
+            ink: None,
+            follow: true,
+            active_row: true,
+        },
+        fullscreen: false,
+        glass_chip: None,
+        quick_scroll: app.quick_lyric_scroll,
+        soft: false,
+        copy_menu: false,
+    };
+    let mut view = std::mem::take(&mut app.mini.strip_lyric_view);
+    let out = view.show(&mut line_ui, frame);
+    app.mini.strip_lyric_view = view;
+    if out.animating {
+        super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
+    }
 }
 
 fn own_close_button() -> bool {
@@ -2923,6 +3282,26 @@ mod tests {
         });
         assert!(m.lyrics_autohide && m.cover_bg && m.pill_extended);
         assert_eq!((m.cover_blur, m.cover_opacity, m.pill_opacity), (6.0, 45.0, 60.0));
+    }
+
+    #[test]
+    fn strip_lyrics_toggle_keeps_bottom_corner_above_taskbar_and_top_still_elsewhere() {
+        assert_eq!(strip_height_for(false), SIZE.y);
+        assert_eq!(strip_height_for(true), SIZE.y + STRIP_LYRICS_H);
+        let area = (0.0, 1400.0);
+        // Bottom corner (16 px above the taskbar): grows upwards, folds back to the corner.
+        let corner_y = 1400.0 - SIZE.y - MARGIN;
+        let lifted = strip_toggle_y(corner_y, SIZE.y, area, STRIP_LYRICS_H, MARGIN);
+        assert_eq!(lifted, corner_y - STRIP_LYRICS_H);
+        assert_eq!(strip_base_y(lifted, SIZE.y + STRIP_LYRICS_H, area.1, STRIP_LYRICS_H, MARGIN), corner_y);
+        assert_eq!(strip_toggle_y(lifted, SIZE.y + STRIP_LYRICS_H, area, -STRIP_LYRICS_H, MARGIN), corner_y);
+        // Top corner and mid-screen: the top player row stays under the pointer both ways.
+        for y in [16.0, 480.0] {
+            let opened = strip_toggle_y(y, SIZE.y, area, STRIP_LYRICS_H, MARGIN);
+            assert_eq!(opened, y);
+            assert_eq!(strip_base_y(opened, SIZE.y + STRIP_LYRICS_H, area.1, STRIP_LYRICS_H, MARGIN), y);
+            assert_eq!(strip_toggle_y(opened, SIZE.y + STRIP_LYRICS_H, area, -STRIP_LYRICS_H, MARGIN), y);
+        }
     }
 
     #[test]

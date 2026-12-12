@@ -110,7 +110,7 @@ jobs:
       # x64 builds for the runner itself, into target\release, where the installer
       # script looks for it.
       - name: Build
-        run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) }}
+        run: cargo build --release ${{ matrix.target && format('--target {0}', matrix.target) }}
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
@@ -125,16 +125,16 @@ jobs:
         run: |
           $out = "installer\Output\portable${{ matrix.suffix }}"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item "${{ matrix.bin }}\ytm-rs.exe", installer\portable.txt, README.md, LICENSE $out
-          & "$env:SystemRoot\System32\tar.exe" -a -c -f "installer\Output\ytm-rs-portable-$env:VERSION${{ matrix.suffix }}.zip" -C $out ytm-rs.exe portable.txt README.md LICENSE
+          Copy-Item "${{ matrix.bin }}\ytm-hires.exe", installer\portable.txt, README.md, LICENSE $out
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f "installer\Output\ytm-hires-portable-$env:VERSION${{ matrix.suffix }}.zip" -C $out ytm-hires.exe portable.txt README.md LICENSE
           if ($LASTEXITCODE) { exit 1 }
 
       - uses: actions/upload-artifact@v5
         with:
           name: windows-${{ matrix.name }}
           path: |
-            installer/Output/ytm-rs-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
-            installer/Output/ytm-rs-portable-${{ env.VERSION }}${{ matrix.suffix }}.zip
+            installer/Output/ytm-hires-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
+            installer/Output/ytm-hires-portable-${{ env.VERSION }}${{ matrix.suffix }}.zip
           if-no-files-found: error
 
   linux:

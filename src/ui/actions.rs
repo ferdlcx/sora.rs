@@ -746,6 +746,9 @@ impl App {
         if mini {
             self.actions.push(Action::Mini(!self.mini.target()));
         }
+        if lyr && self.mini.showing() {
+            self.mini.set_lyrics(ctx, !self.mini.lyrics_on());
+        }
         // The mini player has no pages or now playing to go to, nor does a window on
         // its way back until it's there.
         let (back, fwd, lyr, queue, full, esc, refresh) =

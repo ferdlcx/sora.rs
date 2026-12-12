@@ -1472,6 +1472,26 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
         // Each artist opens their own page (features included).
         widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
+        if let Some((bits, rate)) = app.audio.status.flac_spec() {
+            let (short, detail) = crate::hires::badge_text(bits, rate);
+            let label = format!("{short} \u{00b7} {}", detail.strip_prefix("FLAC \u{00b7} ").unwrap_or(&detail));
+            let gold = Color32::from_rgb(245, 197, 66);
+            let g = ui.painter().layout_no_wrap(label, theme::bold(10.5), gold);
+            let bw = g.size().x + 12.0;
+            let bx = match np.title_align {
+                crate::preset::Align::Left => art.left() + pad,
+                crate::preset::Align::Center => col.center().x - bw / 2.0,
+                crate::preset::Align::Right => art.right() - pad - bw,
+            };
+            let by = title_y + title_px * 1.4 + artist_px * 1.45;
+            if by + 18.0 <= col.bottom() {
+                let pill_r = Rect::from_min_size(pos2(bx, by), vec2(bw, 18.0));
+                ui.painter().rect_filled(pill_r, 4.5, theme::with_alpha(gold, 0.16));
+                ui.painter().rect_stroke(pill_r, 4.5, egui::Stroke::new(0.9, theme::with_alpha(gold, 0.45)), egui::StrokeKind::Inside);
+                ui.painter().galley(pos2(pill_r.left() + 6.0, pill_r.center().y - g.size().y / 2.0), g, gold);
+                ui.interact(pill_r, ui.scope_id().with("np-flac-badge"), Sense::hover()).on_hover_text(&detail);
+            }
+        }
     }
     if no_lyrics && app.np_tab == NpTab::Lyrics {
         // A brief note, faded out after a few seconds.
@@ -2365,7 +2385,7 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
     copied_toast(app, copied);
 }
 
-fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
+pub(super) fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
     match copied {
         Some(karaoke::Copied::Line) => app.toast(crate::tr!("player-lyric-line-copied")),
         Some(karaoke::Copied::Lyrics) => app.toast(crate::tr!("player-lyrics-copied")),

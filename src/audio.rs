@@ -129,6 +129,9 @@ pub struct AudioStatus {
     /// What normalization does to the playing song, in dB (f32 bits); NaN when it does
     /// nothing (off, or YouTube gave no loudness for it).
     norm_db: AtomicU32,
+    /// Lossless / Hi-Res FLAC bit depth (16, 24, 32) and sample rate (Hz) of the playing stream; 0 when lossy.
+    flac_bits: AtomicU8,
+    flac_rate: AtomicU32,
     /// Current normalization gain being applied by the active `Meter` (f32 bits; 0 = unset),
     /// so a gapless next track glides smoothly from the previous song's gain instead of stepping.
     active_norm: AtomicU32,
@@ -198,6 +201,13 @@ impl AudioStatus {
 
     pub fn position(&self) -> Duration {
         Duration::from_millis(self.position_ms.load(Ordering::Relaxed))
+    }
+
+    /// `(bits_per_sample, sample_rate_hz)` when the currently playing stream is Lossless / Hi-Res FLAC.
+    pub fn flac_spec(&self) -> Option<(u8, u32)> {
+        let bits = self.flac_bits.load(Ordering::Relaxed);
+        let rate = self.flac_rate.load(Ordering::Relaxed);
+        (bits > 0 && rate > 0).then_some((bits, rate))
     }
 
     /// Position extrapolated to now while playing, so progress moves smoothly between
@@ -1107,6 +1117,9 @@ fn norm_gain(status: &AudioStatus, shared: Option<&Shared>) -> f32 {
 /// Keeps what normalization does to the playing song, for the UI to show.
 fn show_norm(status: &AudioStatus, shared: Option<&Shared>) {
     status.norm_db.store(norm_db(status, shared).unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
+    let (bits, rate) = shared.and_then(Shared::flac_info).unwrap_or((0, 0));
+    status.flac_bits.store(bits, Ordering::Relaxed);
+    status.flac_rate.store(rate, Ordering::Relaxed);
 }
 
 /// The output device. Players play into a mixer of our own that the device pulls
@@ -1918,8 +1931,8 @@ fn run(
     };
     let start_prepared_seek = |s: &Arc<Shared>, is_seekable: bool| -> Prepared {
         let prepared = Prepared::default();
-        // (HLS segments need no index: their decoder seeks as it is.)
-        if !is_seekable && !s.opus && s.segments.is_none() && s.duration_ms >= 20 * 60 * 1000 {
+        // (HLS segments and FLAC need no MP4 fragment index: their decoders seek as they are.)
+        if !is_seekable && !s.opus && !s.flac && s.segments.is_none() && s.duration_ms >= 20 * 60 * 1000 {
             let (sender, receiver) = crossbeam_channel::bounded(1);
             let shared = s.clone();
             std::thread::spawn(move || {
@@ -2298,6 +2311,7 @@ fn run(
                 if let Some(old) = shared.take() {
                     old.cancel();
                 }
+                show_norm(&status, None);
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
             }

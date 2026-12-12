@@ -125,6 +125,24 @@ settings-fade-when-pausing = Fade when pausing
 settings-fade-when-pausing-desc = Turn the music down when you pause, and back up when you play again, over a fifth of a second. Off, it stops and starts right away.
 settings-high-quality-audio = High quality audio
 settings-high-quality-audio-desc = 256 kbps instead of 128 kbps, for accounts with YouTube Premium. Applies from the next song.
+settings-hires-title = Lossless & Hi-Res source
+settings-hires-note = YouTube Music stays the main source for your library, search, playlists, lyrics, and queue. When on, playback upgrades matched songs to lossless FLAC from the selected source and falls back automatically to YouTube Music whenever a song isn't available there.
+settings-hires-quality = Lossless FLAC upgrade
+settings-hires-quality-desc = Stream matched tracks in 16-bit CD lossless or up to 24-bit / 192 kHz Hi-Res FLAC. Applies from the next song.
+settings-hires-mode-lossless = Lossless (16-bit FLAC)
+settings-hires-mode-hires = Hi-Res (up to 24-bit FLAC)
+settings-hires-source = Hi-Res source
+settings-hires-source-desc = Protocol or local library used solely to fetch lossless FLAC audio streams.
+settings-hires-provider-hifi = HiFi API (Tidal / MetroTidal)
+settings-hires-provider-qobuz = Qobuz / DAB API
+settings-hires-provider-folder = Local FLAC folder
+settings-hires-server = Server URL
+settings-hires-server-hint = http://127.0.0.1:8000
+settings-hires-folder = FLAC folder
+settings-hires-folder-empty = Choose a folder containing .flac files
+settings-hires-test = Test
+settings-hires-test-ok = Connected ({ $detail })
+settings-hires-test-failed = Couldn't connect: { $error }
 settings-output-device = Play on
 settings-output-device-desc = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to Windows' default until it's back.
 settings-output-device-desc-system = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to the system's default until it's back.
@@ -324,6 +342,8 @@ settings-looking-for-fonts = Looking for fonts…
 
 ## Mini player
 
+settings-mini-lyrics = Show lyrics
+settings-mini-lyrics-desc = Show synced lyrics in the mini player and picture in picture. Toggle them there with the microphone button or L.
 settings-pill-mini-player-desc = Experimental. A small pill that shows its controls when you point at it. Double-click it for the full window.
 settings-pill-mini-player-desc-needs-opengl = Experimental. A small pill that shows its controls when you point at it. Needs OpenGL, not Vulkan.
 settings-mini-player = Mini player

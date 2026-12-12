@@ -105,9 +105,10 @@ struct Inner {
 }
 
 impl Inner {
-    /// Whether block `i` belongs in memory now.
+    /// Whether block `i` belongs in memory now. Block 0 holds container headers and seek tables,
+    /// so keeping it pinned avoids a network round-trip when opening a seekable decoder later.
     fn in_window(&self, i: usize) -> bool {
-        !self.windowed || self.wants.is_empty() || self.wants.iter().any(|&(_, w)| i + BEHIND >= w && i < w + AHEAD)
+        i == 0 || !self.windowed || self.wants.is_empty() || self.wants.iter().any(|&(_, w)| i + BEHIND >= w && i < w + AHEAD)
     }
 }
 
@@ -140,6 +141,10 @@ pub struct Shared {
     /// A podcast feed's file (`Media::Feed`): MP3 mostly, which seeks by estimate,
     /// since an exact seek in MP3 reads every frame before the spot.
     pub feed: bool,
+    /// Lossless / Hi-Res FLAC stream (16-bit or 24-bit up to 192 kHz).
+    pub flac: bool,
+    /// `(bits_per_sample, sample_rate)` parsed from FLAC `STREAMINFO`, once block 0 arrives.
+    flac_spec: std::sync::atomic::AtomicU64,
     /// HLS: each segment's start (s). Its blocks are the segments.
     pub segments: Option<Arc<[f64]>>,
     /// Flips to true once the download task has stopped (complete, failed or cancelled).
@@ -167,6 +172,14 @@ impl Shared {
         Self::build(block_count(total), total, total > WINDOWED_FROM, duration_ms, None, false, true, None, head_only)
     }
 
+    /// A buffer for an external or local lossless / Hi-Res FLAC file of `total` bytes.
+    /// Keeps `feed = false` so exact seeking, crossfade, and gapless playback remain active.
+    pub fn flac(total: u64, duration_ms: u64, head_only: bool) -> Arc<Self> {
+        let mut s = Self::build_raw(block_count(total), total, total > WINDOWED_FROM, duration_ms, None, false, false, true, None, head_only);
+        let _ = &mut s;
+        Arc::new(s)
+    }
+
     /// A buffer for an HLS stream's segments, starting at `starts` (s).
     pub fn segmented(starts: Vec<f64>, duration_ms: u64, loudness_db: Option<f32>, head_only: bool) -> Arc<Self> {
         // About as many segments (~7 s) as a windowed file has blocks (~8 s at 256 kbps).
@@ -176,9 +189,14 @@ impl Shared {
 
     #[allow(clippy::too_many_arguments)]
     fn build(n: usize, total: u64, windowed: bool, duration_ms: u64, loudness_db: Option<f32>, opus: bool, feed: bool, segments: Option<Arc<[f64]>>, head_only: bool) -> Arc<Self> {
+        Arc::new(Self::build_raw(n, total, windowed, duration_ms, loudness_db, opus, feed, false, segments, head_only))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_raw(n: usize, total: u64, windowed: bool, duration_ms: u64, loudness_db: Option<f32>, opus: bool, feed: bool, flac: bool, segments: Option<Arc<[f64]>>, head_only: bool) -> Self {
         let limit = if head_only { HEAD_BLOCKS.min(n) } else { n };
         LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Arc::new(Self {
+        Self {
             inner: Mutex::new(Inner {
                 blocks: vec![None; n],
                 in_flight: vec![false; n],
@@ -200,22 +218,38 @@ impl Shared {
             loudness_db,
             opus,
             feed,
+            flac,
+            flac_spec: std::sync::atomic::AtomicU64::new(0),
             segments,
             done: tokio::sync::watch::Sender::new(false),
             changed: tokio::sync::Notify::new(),
             failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             on_refused: Mutex::new(None),
             refusal_told: std::sync::atomic::AtomicBool::new(false),
-        })
+        }
     }
 
-    /// A buffer that already holds the whole file (a downloaded song).
+    /// A buffer that already holds the whole file (a downloaded or local song).
     pub fn from_bytes(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>) -> Arc<Self> {
         let total = data.len() as u64;
         let data = Bytes::from(data);
-        // A saved song is AAC in an .m4a, or Opus: an .opus (Ogg), or WebM as YouTube sent it.
-        let opus = data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
-        let shared = Self::new(total, duration_ms, loudness_db, opus, false);
+        let flac_meta = parse_flac_streaminfo(&data);
+        let flac = flac_meta.is_some();
+        // A saved song is AAC in an .m4a, FLAC, or Opus: an .opus (Ogg), or WebM as YouTube sent it.
+        let opus = !flac && (data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]));
+        let duration_ms = if duration_ms > 0 {
+            duration_ms
+        } else {
+            flac_meta.and_then(|m| m.duration_ms()).unwrap_or(0)
+        };
+        let shared = if flac {
+            Self::flac(total, duration_ms, false)
+        } else {
+            Self::new(total, duration_ms, loudness_db, opus, false)
+        };
+        if let Some(m) = flac_meta {
+            shared.store_flac_spec(m.bits_per_sample, m.sample_rate);
+        }
         let n = shared.inner.lock().unwrap().blocks.len();
         let blocks: Vec<Option<Bytes>> = (0..n).map(|i| Some(data.slice(block_start(i) as usize..block_start(i + 1).min(total) as usize))).collect();
         {
@@ -312,6 +346,26 @@ impl Shared {
             reason: inner.error.as_ref()?.clone(),
             offer_backup: inner.after_bot_check && inner.refused,
         })
+    }
+
+    pub fn store_flac_spec(&self, bits: u8, rate: u32) {
+        let packed = ((bits as u64) << 32) | (rate as u64);
+        self.flac_spec.store(packed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// `(bits_per_sample, sample_rate)` when playing a FLAC stream whose header is known.
+    pub fn flac_info(&self) -> Option<(u8, u32)> {
+        let packed = self.flac_spec.load(std::sync::atomic::Ordering::Relaxed);
+        if packed != 0 {
+            return Some(((packed >> 32) as u8, (packed & 0xffff_ffff) as u32));
+        }
+        if !self.flac {
+            return None;
+        }
+        let head = self.inner.lock().unwrap().blocks.first().and_then(Option::clone)?;
+        let meta = parse_flac_streaminfo(&head)?;
+        self.store_flac_spec(meta.bits_per_sample, meta.sample_rate);
+        Some((meta.bits_per_sample, meta.sample_rate))
     }
 
     /// A block a reader may need now is still to come (a windowed file counts only its
@@ -872,16 +926,33 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
         return Ok(TrackDecoder::Opus(Box::new(crate::opus::OpusSource::new(StreamReader::new(shared), size, duration_ms)?)));
     }
     let feed = shared.feed;
+    let is_flac = shared.flac;
+    let shared_meta = shared.clone();
     // A feed's file is probed for what it is: MP3, or AAC in an MP4 whose index may
     // follow the audio (only a seekable reader gets to it). Without a VBR header, an
     // MP3's length is guessed from its first frames, and gapless trimming would cut
     // whatever runs past the guess.
     let mut reader = StreamReader::new(shared);
+    let head = reader.block_at(0).ok();
+    let flac_meta = head.as_deref().and_then(parse_flac_streaminfo);
+    if is_flac || flac_meta.is_some() {
+        if let Some(m) = flac_meta {
+            shared_meta.store_flac_spec(m.bits_per_sample, m.sample_rate);
+        }
+        let dec = rodio::Decoder::builder()
+            .with_data(reader)
+            .with_byte_len(size)
+            .with_seekable(true)
+            .with_mime_type("audio/flac")
+            .with_hint("flac")
+            .build()?;
+        return Ok(TrackDecoder::Flac(dec));
+    }
     // Symphonia's ISO-MP4 demuxer ignores the `elst` edit list, leaving ~36 ms of leading
     // AAC priming silence and ~5-20 ms of trailing padding on YouTube's fragmented MP4s
     // (itag 140/141, including uploads and downloads). Read `elst` from `moov` so `Mp4Trim`
     // trims both ends to exact sample boundaries.
-    let elst = if feed { None } else { reader.block_at(0).ok().and_then(|b| parse_mp4_elst(&b)) };
+    let elst = if feed { None } else { head.as_deref().and_then(parse_mp4_elst) };
     let builder = rodio::Decoder::builder().with_data(reader).with_byte_len(size).with_seekable(seekable || feed);
     let builder = if feed { builder.with_coarse_seek(true).with_gapless(false) } else { builder.with_mime_type("audio/mp4").with_hint("m4a") };
     let dec = builder.build()?;
@@ -1052,9 +1123,56 @@ fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
     })
 }
 
-/// A song's decoder: rodio's own (AAC, or a podcast feed's MP3) or Opus.
+/// Metadata from a FLAC file's mandatory `STREAMINFO` block (RFC 9639 §8.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlacStreamInfo {
+    pub sample_rate: u32,
+    pub channels: u8,
+    pub bits_per_sample: u8,
+    pub total_samples: u64,
+}
+
+impl FlacStreamInfo {
+    pub fn duration_ms(self) -> Option<u64> {
+        (self.sample_rate > 0 && self.total_samples > 0).then(|| self.total_samples * 1000 / self.sample_rate as u64)
+    }
+}
+
+/// Parses `fLaC` + `STREAMINFO` from block 0, skipping an optional prepended ID3v2 tag.
+pub fn parse_flac_streaminfo(mut head: &[u8]) -> Option<FlacStreamInfo> {
+    if head.starts_with(b"ID3") && head.len() >= 10 {
+        let flags = head[5];
+        let footer = if flags & 0x10 != 0 { 10 } else { 0 };
+        let size = (((head[6] & 0x7f) as usize) << 21)
+            | (((head[7] & 0x7f) as usize) << 14)
+            | (((head[8] & 0x7f) as usize) << 7)
+            | ((head[9] & 0x7f) as usize);
+        head = head.get(10 + size + footer..)?;
+    }
+    let rest = head.strip_prefix(b"fLaC")?;
+    if rest.len() < 4 + 18 || (rest[0] & 0x7f) != 0 {
+        return None;
+    }
+    let len = ((rest[1] as usize) << 16) | ((rest[2] as usize) << 8) | (rest[3] as usize);
+    if len < 34 {
+        return None;
+    }
+    let s = &rest[4..];
+    let sample_rate = ((s[10] as u32) << 12) | ((s[11] as u32) << 4) | ((s[12] as u32) >> 4);
+    if sample_rate == 0 {
+        return None;
+    }
+    let channels = ((s[12] >> 1) & 0x07) + 1;
+    let bits_per_sample = (((s[12] & 0x01) << 4) | (s[13] >> 4)) + 1;
+    let total_samples = (((s[13] & 0x0f) as u64) << 32) | (u32::from_be_bytes([s[14], s[15], s[16], s[17]]) as u64);
+    Some(FlacStreamInfo { sample_rate, channels, bits_per_sample, total_samples })
+}
+
+/// A song's decoder: rodio's own (AAC, lossless FLAC, or a podcast feed's MP3) or Opus.
 pub enum TrackDecoder {
     Aac(Mp4Trim<rodio::Decoder<StreamReader>>),
+    /// Lossless / Hi-Res FLAC (16-bit or 24-bit up to 192 kHz).
+    Flac(rodio::Decoder<StreamReader>),
     /// Boxed: its decoder state is about 11 KB.
     Opus(Box<crate::opus::OpusSource>),
     /// AAC from HLS segments.
@@ -1067,6 +1185,7 @@ impl Iterator for TrackDecoder {
     fn next(&mut self) -> Option<rodio::Sample> {
         match self {
             Self::Aac(d) => d.next(),
+            Self::Flac(d) => d.next(),
             Self::Opus(d) => d.next(),
             Self::Hls(d) => d.next(),
         }
@@ -1077,6 +1196,7 @@ impl rodio::Source for TrackDecoder {
     fn current_span_len(&self) -> Option<usize> {
         match self {
             Self::Aac(d) => d.current_span_len(),
+            Self::Flac(d) => d.current_span_len(),
             Self::Opus(d) => d.current_span_len(),
             Self::Hls(d) => d.current_span_len(),
         }
@@ -1084,6 +1204,7 @@ impl rodio::Source for TrackDecoder {
     fn channels(&self) -> rodio::ChannelCount {
         match self {
             Self::Aac(d) => d.channels(),
+            Self::Flac(d) => d.channels(),
             Self::Opus(d) => d.channels(),
             Self::Hls(d) => d.channels(),
         }
@@ -1091,6 +1212,7 @@ impl rodio::Source for TrackDecoder {
     fn sample_rate(&self) -> rodio::SampleRate {
         match self {
             Self::Aac(d) => d.sample_rate(),
+            Self::Flac(d) => d.sample_rate(),
             Self::Opus(d) => d.sample_rate(),
             Self::Hls(d) => d.sample_rate(),
         }
@@ -1098,6 +1220,7 @@ impl rodio::Source for TrackDecoder {
     fn total_duration(&self) -> Option<Duration> {
         match self {
             Self::Aac(d) => d.total_duration(),
+            Self::Flac(d) => d.total_duration(),
             Self::Opus(d) => d.total_duration(),
             Self::Hls(d) => d.total_duration(),
         }
@@ -1105,6 +1228,7 @@ impl rodio::Source for TrackDecoder {
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
         match self {
             Self::Aac(d) => d.try_seek(pos),
+            Self::Flac(d) => d.try_seek(pos),
             Self::Opus(d) => d.try_seek(pos),
             Self::Hls(d) => d.try_seek(pos),
         }
@@ -1559,6 +1683,37 @@ mod tests {
         let trimmed: Vec<f32> = super::Mp4Trim::new(src, Some(parsed)).collect();
         assert_eq!(trimmed.len(), 100 * 2);
         assert!(trimmed.iter().all(|&s| s == 1.0));
+    }
+
+    #[test]
+    fn flac_streaminfo_parses_16bit_and_24bit_hires_headers() {
+        fn make_flac_header(rate: u32, channels: u8, bits: u8, total_samples: u64) -> Vec<u8> {
+            let mut out = b"fLaC".to_vec();
+            out.extend_from_slice(&[0x80, 0x00, 0x00, 34]); // last-metadata + STREAMINFO (0), length 34
+            let mut si = [0u8; 34];
+            si[10] = ((rate >> 12) & 0xff) as u8;
+            si[11] = ((rate >> 4) & 0xff) as u8;
+            let ch = (channels - 1) & 0x07;
+            let bps = (bits - 1) & 0x1f;
+            si[12] = (((rate & 0x0f) as u8) << 4) | (ch << 1) | ((bps >> 4) & 0x01);
+            si[13] = ((bps & 0x0f) << 4) | (((total_samples >> 32) & 0x0f) as u8);
+            si[14..18].copy_from_slice(&(total_samples as u32).to_be_bytes());
+            out.extend_from_slice(&si);
+            out
+        }
+
+        let cd = super::parse_flac_streaminfo(&make_flac_header(44_100, 2, 16, 44_100 * 180)).unwrap();
+        assert_eq!((cd.sample_rate, cd.channels, cd.bits_per_sample, cd.duration_ms()), (44_100, 2, 16, Some(180_000)));
+
+        let hires = super::parse_flac_streaminfo(&make_flac_header(96_000, 2, 24, 96_000 * 245)).unwrap();
+        assert_eq!((hires.sample_rate, hires.channels, hires.bits_per_sample, hires.duration_ms()), (96_000, 2, 24, Some(245_000)));
+
+        // Optional prepended ID3v2 tag (16 bytes body) before fLaC.
+        let mut with_id3 = vec![b'I', b'D', b'3', 4, 0, 0, 0, 0, 0, 16];
+        with_id3.extend_from_slice(&[0u8; 16]);
+        with_id3.extend_from_slice(&make_flac_header(192_000, 2, 24, 192_000 * 60));
+        let parsed = super::parse_flac_streaminfo(&with_id3).unwrap();
+        assert_eq!((parsed.sample_rate, parsed.bits_per_sample), (192_000, 24));
     }
 
     /// A real podcast's newest episode played the way an RSS episode is: found past its

@@ -2912,6 +2912,182 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             }
         });
     });
+    settings_hires(app, ui);
+}
+
+/// Settings › Sound › Lossless & Hi-Res source (keeps YouTube Music as the main source).
+fn settings_hires(app: &mut App, ui: &mut Ui) {
+    use crate::hires::{Config, HiResMode, HiResProvider};
+
+    if let Some(picked) = app.picked_hires_folder.lock().unwrap().take() {
+        app.hires_endpoint = picked.display().to_string();
+        *app.hires_test.lock().unwrap() = None;
+        app.backend.set_hires(Config {
+            mode: app.hires_mode,
+            provider: app.hires_provider,
+            endpoint: app.hires_endpoint.clone(),
+        });
+    }
+
+    let mut changed = false;
+    let mut run_test = false;
+    let mut browse_folder = false;
+
+    settings_section(ui, tr!("settings-hires-title"), Some(app.hires_mode.label()), Some(tr!("settings-hires-note")), |ui| {
+        let q_label = tr!("settings-hires-quality");
+        setting_row(ui, q_label, Some(tr!("settings-hires-quality-desc")), |ui| {
+            let btn = dropdown_button(ui, app.hires_mode.label(), 210.0, q_label);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 230.0);
+                for m in HiResMode::ALL {
+                    if option_row(ui, m.label(), m == app.hires_mode).clicked() {
+                        if app.hires_mode != m {
+                            app.hires_mode = m;
+                            changed = true;
+                        }
+                        ui.close();
+                    }
+                }
+            });
+        });
+
+        if app.hires_mode != HiResMode::Off {
+            divider(ui);
+            let src_label = tr!("settings-hires-source");
+            setting_row(ui, src_label, Some(tr!("settings-hires-source-desc")), |ui| {
+                let btn = dropdown_button(ui, app.hires_provider.label(), 210.0, src_label);
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 240.0);
+                    for p in HiResProvider::ALL {
+                        if option_row(ui, p.label(), p == app.hires_provider).clicked() {
+                            if app.hires_provider != p {
+                                let was_default = app.hires_provider.presets().iter().any(|(_, u)| *u == app.hires_endpoint.trim())
+                                    || app.hires_endpoint.trim().is_empty()
+                                    || (app.hires_provider == HiResProvider::LocalFolder) != (p == HiResProvider::LocalFolder);
+                                app.hires_provider = p;
+                                if was_default {
+                                    app.hires_endpoint = p.default_url().to_owned();
+                                }
+                                changed = true;
+                            }
+                            ui.close();
+                        }
+                    }
+                });
+            });
+
+            divider(ui);
+            let test_state = app.hires_test.lock().unwrap().clone();
+            let testing = matches!(test_state, Some(None));
+            let status_note = match &test_state {
+                Some(Some(Ok(detail))) => Some(tr!("settings-hires-test-ok", detail = detail.as_str())),
+                Some(Some(Err(err))) => Some(tr!("settings-hires-test-failed", error = err.as_str())),
+                _ => None,
+            };
+
+            if app.hires_provider == HiResProvider::LocalFolder {
+                let shown_dir = if app.hires_endpoint.trim().is_empty() {
+                    tr!("settings-hires-folder-empty").to_owned()
+                } else {
+                    app.hires_endpoint.clone()
+                };
+                let desc = match &status_note {
+                    Some(s) => format!("{shown_dir} — {s}"),
+                    None => shown_dir,
+                };
+                setting_row(ui, tr!("settings-hires-folder"), Some(&desc), |ui| {
+                    if pill(ui, tr!("settings-change"), None, false).clicked() {
+                        browse_folder = true;
+                    }
+                    if !app.hires_endpoint.trim().is_empty() {
+                        ui.add_space(6.0);
+                        if testing {
+                            widgets::loader(ui);
+                        } else if pill(ui, tr!("settings-hires-test"), None, false).clicked() {
+                            run_test = true;
+                        }
+                    }
+                });
+            } else {
+                let presets = app.hires_provider.presets();
+                let current_preset = presets
+                    .iter()
+                    .find(|(_, u)| u.eq_ignore_ascii_case(app.hires_endpoint.trim().trim_end_matches('/')))
+                    .map_or(tr!("settings-custom"), |(name, _)| *name);
+                setting_row(ui, tr!("settings-preset"), status_note.as_deref(), |ui| {
+                    let btn = dropdown_button(ui, current_preset, 210.0, tr!("settings-preset"));
+                    widgets::menu_popup(&btn).show(|ui| {
+                        widgets::menu_body(ui, 280.0);
+                        for &(name, url) in presets {
+                            let sel = url.eq_ignore_ascii_case(app.hires_endpoint.trim().trim_end_matches('/'));
+                            if option_row(ui, name, sel).clicked() {
+                                app.hires_endpoint = url.to_owned();
+                                changed = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    if testing {
+                        widgets::loader(ui);
+                    } else if pill(ui, tr!("settings-hires-test"), None, false).clicked() {
+                        run_test = true;
+                    }
+                });
+
+                if filter_hit(&format!("{} {}", tr!("settings-hires-server"), app.hires_endpoint)) {
+                    ui.add_space(6.0);
+                    let before = app.hires_endpoint.clone();
+                    let resp = super::text_field(
+                        ui,
+                        tr!("settings-hires-server"),
+                        &mut app.hires_endpoint,
+                        false,
+                        tr!("settings-hires-server-hint"),
+                    );
+                    if app.hires_endpoint != before {
+                        changed = true;
+                    }
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !testing {
+                        run_test = true;
+                    }
+                    ui.add_space(10.0);
+                }
+            }
+        }
+    });
+
+    if changed {
+        *app.hires_test.lock().unwrap() = None;
+        app.backend.set_hires(Config {
+            mode: app.hires_mode,
+            provider: app.hires_provider,
+            endpoint: app.hires_endpoint.clone(),
+        });
+    }
+    if browse_folder {
+        let slot = app.picked_hires_folder.clone();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                *slot.lock().unwrap() = Some(dir);
+                ctx.request_repaint();
+            }
+        });
+    }
+    if run_test {
+        let slot = app.hires_test.clone();
+        *slot.lock().unwrap() = Some(None);
+        let http = app.backend.http();
+        let provider = app.hires_provider;
+        let endpoint = app.hires_endpoint.clone();
+        let ctx = ui.ctx().clone();
+        app.backend.spawn(async move {
+            let res = crate::hires::test_endpoint(&http, provider, &endpoint).await;
+            *slot.lock().unwrap() = Some(Some(res));
+            ctx.request_repaint();
+        });
+    }
 }
 
 /// Settings › Music videos.
@@ -3796,6 +3972,13 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
         tr!("settings-pill-mini-player-desc-needs-opengl")
     };
     settings_section(ui, tr!("settings-mini-player"), None, None, |ui| {
+        setting_row(ui, tr!("settings-mini-lyrics"), Some(tr!("settings-mini-lyrics-desc")), |ui| {
+            let mut on = app.mini.lyrics_on();
+            if toggle(ui, &mut on, tr!("settings-mini-lyrics")).changed() {
+                app.mini.set_lyrics(ui.ctx(), on);
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-auto-mini-player"), Some(tr!("settings-auto-mini-player-desc")), |ui| {
             toggle(ui, &mut app.auto_mini_on_focus_loss, tr!("settings-auto-mini-player"));
         });
@@ -4154,7 +4337,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         // The row only senses hover, so it's no extra Tab stop: the pill is the one for
         // the keyboard and screen readers.
         let (mut copy, mut on_pill) = (false, false);
-        let row = setting_row_response(ui, &format!("ytm-rs {version}"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
+        let row = setting_row_response(ui, &format!("ytm-hires {version} (Testing)"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
             let p = pill(ui, tr!("settings-copy"), Some(icon::COPY), false);
             (copy, on_pill) = (p.clicked(), p.contains_pointer());
         });
@@ -4209,7 +4392,7 @@ fn settings_sign_off(app: &mut App, ui: &mut Ui) {
     ui.add_space(40.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
     icon_at(ui, crate::appicon::get(app.app_icon), Rect::from_center_size(pos2(rect.center().x, rect.top() + 22.0), vec2(44.0, 44.0)));
-    ui.painter().text(pos2(rect.center().x, rect.top() + 58.0), Align2::CENTER_CENTER, "ytm-rs", theme::bold(17.0), theme::text());
+    ui.painter().text(pos2(rect.center().x, rect.top() + 58.0), Align2::CENTER_CENTER, "ytm-hires (Testing)", theme::bold(17.0), theme::text());
     ui.painter().text(pos2(rect.center().x, rect.top() + 82.0), Align2::CENTER_CENTER, text, theme::regular(13.0), theme::text_dim());
 }
 

@@ -699,8 +699,9 @@ impl App {
         // A carried song version goes with its music video, which plays if the song won't.
         // A kept row uses the current preference even when its play starts partway in.
         let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of_current(&track) } else { None };
+        let meta = (!self.jam.active() && (!track.has_video() || song_of.is_some() || carried.as_ref().is_some_and(|c| !c.has_video()))).then(|| Box::new(shown.clone()));
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
-        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
+        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new), meta });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(from);
@@ -839,11 +840,12 @@ impl App {
         let repeat_one = self.repeats_one();
         let Some(track) = self.gapless_next(repeat_one).cloned() else { return };
         let song_of = self.song_of(&track);
+        let meta = (!self.jam.active() && (!track.has_video() || song_of.is_some())).then(|| Box::new(track.clone()));
         let generation = self.alloc_generation();
         let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
         self.audio.status.staged_gen.store(generation, Ordering::Release);
         self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), track: track.clone(), song: None });
-        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms });
+        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, meta, fallback_duration_ms });
     }
 
     /// Drop any staged gapless next track (when the queue, repeat/shuffle, or settings change).
@@ -1082,7 +1084,9 @@ impl App {
         if let Some(t) = self.queue.upcoming()
             && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
         {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
+            let song_of = self.song_of(t);
+            let meta = (!self.jam.active() && (!t.has_video() || song_of.is_some())).then(|| Box::new(t.clone()));
+            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of, meta });
         }
     }
 

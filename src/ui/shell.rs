@@ -914,7 +914,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::SPARKLES, 18.0, theme::text());
             if a > 0.0 {
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
-                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("ytm-rs {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
+                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("ytm-hires {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
             }
             if resp.clicked() && available {
                 app.notes_dialog = Some(super::notes::NotesDialog { version: v.clone(), ready: true });
@@ -2126,10 +2126,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
     // How wide the longer of the title and byline really is, buttons excluded: without the
     // album that follows the artists (see below), and with it when they leave room for some.
+    let flac_badge = status.flac_spec().map(|(bits, rate)| crate::hires::badge_text(bits, rate));
+    let flac_badge_w = flac_badge.as_ref().map_or(0.0, |(short, _)| {
+        ui.painter().layout_no_wrap((*short).to_owned(), theme::bold(9.5), Color32::PLACEHOLDER).size().x + 14.0
+    });
     let (plain_text, album_text) = track.as_ref().map_or((0.0, 0.0), |t| {
         let width = |s: String, font: egui::FontId| ui.painter().layout_no_wrap(s, font, Color32::PLACEHOLDER).size().x;
         let byline = theme::regular(chrome.bar_byline_px);
-        let artists = width(t.artist_line(), byline.clone());
+        let artists = flac_badge_w + width(t.artist_line(), byline.clone());
         let plain = width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(artists);
         let album = t.album.as_ref().filter(|a| !a.name.trim().is_empty()).map_or(plain, |a| {
             let before = if t.artists.is_empty() { 0.0 } else { artists + width(" \u{2022} ".to_owned(), byline.clone()) };
@@ -2279,13 +2283,26 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             app.actions.push(Action::OpenNowPlaying(true));
         }
         let mut ax = x;
+        if let Some((short, ref tip)) = flac_badge {
+            let font = theme::bold(9.5);
+            let gold = if theme::light() { Color32::from_rgb(165, 110, 0) } else { Color32::from_rgb(245, 197, 66) };
+            let g = ui.painter().layout_no_wrap(short.to_owned(), font, gold);
+            let pill_r = Rect::from_min_size(pos2(ax, cy + 2.5), vec2(g.size().x + 8.0, (chrome.bar_byline_px + 2.0).max(14.0)));
+            if pill_r.right() <= x + w {
+                ui.painter().rect_filled(pill_r, 3.5, theme::with_alpha(gold, 0.16));
+                ui.painter().rect_stroke(pill_r, 3.5, egui::Stroke::new(0.8, theme::with_alpha(gold, 0.45)), egui::StrokeKind::Inside);
+                ui.painter().galley(pos2(pill_r.left() + 4.0, pill_r.center().y - g.size().y / 2.0), g, gold);
+                ui.interact(pill_r, ui.scope_id().with("flac-badge"), Sense::hover()).on_hover_text(tip);
+                ax = pill_r.right() + 6.0;
+            }
+        }
         // A byline too long for its room scrolls while hovered, and still opens the artist.
         let byline_font = theme::regular(chrome.bar_byline_px);
         let byline_color = theme::with_alpha(theme::text_dim(), chrome.bar_byline_alpha);
-        let byline_area = Rect::from_min_size(pos2(x, cy + 2.0), vec2(w, chrome.bar_byline_px + 4.0));
+        let byline_area = Rect::from_min_size(pos2(ax, cy + 2.0), vec2((x + w - ax).max(10.0), chrome.bar_byline_px + 4.0));
         let on_song = ui.rect_contains_pointer(song_area);
         let long = if chrome.byline_marquee && ui.rect_contains_pointer(byline_area) {
-            Some(ui.painter().layout_no_wrap(t.artist_line(), byline_font.clone(), byline_color)).filter(|g| g.size().x > w)
+            Some(ui.painter().layout_no_wrap(t.artist_line(), byline_font.clone(), byline_color)).filter(|g| g.size().x > byline_area.width())
         } else {
             None
         };

@@ -705,6 +705,12 @@ pub struct App {
     /// Music keeps the screen on and unlocked too, not only a video.
     keep_screen_on: bool,
     high_quality: bool,
+    /// Optional Lossless / Hi-Res FLAC stream source settings (`Settings › Sound`).
+    hires_mode: crate::hires::HiResMode,
+    hires_provider: crate::hires::HiResProvider,
+    hires_endpoint: String,
+    hires_test: Arc<std::sync::Mutex<Option<Option<Result<String, String>>>>>,
+    picked_hires_folder: Arc<std::sync::Mutex<Option<PathBuf>>>,
     backup_stream: bool,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
     local_network: bool,
@@ -1103,6 +1109,10 @@ impl App {
         saved::reset(logged_in);
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
+        let hires_mode = crate::hires::HiResMode::from_key(&get("hires_mode").unwrap_or_default());
+        let hires_provider = crate::hires::HiResProvider::from_key(&get("hires_provider").unwrap_or_default());
+        let hires_endpoint = get("hires_endpoint").unwrap_or_else(|| hires_provider.default_url().to_owned());
+        backend.set_hires(crate::hires::Config { mode: hires_mode, provider: hires_provider, endpoint: hires_endpoint.clone() });
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
@@ -1267,6 +1277,11 @@ impl App {
             skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
+            hires_mode,
+            hires_provider,
+            hires_endpoint,
+            hires_test: Default::default(),
+            picked_hires_folder: Default::default(),
             backup_stream,
             local_network: get("local_network").is_some_and(|v| v == "1"),
             backup_prompt: BackupPrompt::default(),
@@ -1319,7 +1334,7 @@ impl App {
             disable_rtss,
             app_icon,
             tray: None,
-            window_title: "YT Music".to_owned(),
+            window_title: "YT Music Hi-Res".to_owned(),
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             notifier: None,
             notified: None,
@@ -2774,6 +2789,9 @@ impl eframe::App for App {
         storage.set_string("resume_on_open", b(self.resume_on_open));
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
+        storage.set_string("hires_mode", self.hires_mode.key().to_owned());
+        storage.set_string("hires_provider", self.hires_provider.key().to_owned());
+        storage.set_string("hires_endpoint", self.hires_endpoint.clone());
         storage.set_string("backup_stream", b(self.backup_stream));
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
@@ -3196,7 +3214,12 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
 /// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
+    // Custom testing build (`ytm-hires`): never auto-replace from upstream `grapedjuice/ytm-rs`
+    // releases unless a custom `YTM_UPDATE_FEED` URL is explicitly configured.
+    *UPDATABLE.get_or_init(|| {
+        std::env::var_os("YTM_UPDATE_FEED").is_some()
+            && (crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
+    })
 }
 
 pub fn fmt_time(secs: u32) -> String {

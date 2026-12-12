@@ -26,7 +26,7 @@
 "area: playback":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{airplay,audio,hls,media}.rs"
+          - "src/{airplay,audio,hires,hls,media}.rs"
           - "src/{airplay,audio,hls,media}/**"
           - "src/{awake,chromecast,destination,jsc,m4a,node,opus,sponsorblock,stream,video,webmusic,ytdlp}.rs"
           - src/testdata/opus.webm
