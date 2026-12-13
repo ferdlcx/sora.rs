@@ -175,9 +175,7 @@ impl Shared {
     /// A buffer for an external or local lossless / Hi-Res FLAC file of `total` bytes.
     /// Keeps `feed = false` so exact seeking, crossfade, and gapless playback remain active.
     pub fn flac(total: u64, duration_ms: u64, head_only: bool) -> Arc<Self> {
-        let mut s = Self::build_raw(block_count(total), total, total > WINDOWED_FROM, duration_ms, None, false, false, true, None, head_only);
-        let _ = &mut s;
-        Arc::new(s)
+        Arc::new(Self::build_raw(block_count(total), total, total > WINDOWED_FROM, duration_ms, None, false, false, true, None, head_only))
     }
 
     /// A buffer for an HLS stream's segments, starting at `starts` (s).
