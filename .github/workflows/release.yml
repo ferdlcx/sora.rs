@@ -20,10 +20,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  schedule:
-    # Off the hour: GitHub delays or drops scheduled runs near it.
-    - cron: "47 23 * * *"
-      timezone: "America/Chicago"
   workflow_dispatch:
     inputs:
       nightly:
@@ -125,16 +121,16 @@ jobs:
         run: |
           $out = "installer\Output\portable${{ matrix.suffix }}"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item "${{ matrix.bin }}\ytm-hires.exe", installer\portable.txt, README.md, LICENSE $out
-          & "$env:SystemRoot\System32\tar.exe" -a -c -f "installer\Output\ytm-hires-portable-$env:VERSION${{ matrix.suffix }}.zip" -C $out ytm-hires.exe portable.txt README.md LICENSE
+          Copy-Item "${{ matrix.bin }}\sora-rs.exe", installer\portable.txt, README.md, LICENSE $out
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f "installer\Output\sora.rs-portable-$env:VERSION${{ matrix.suffix }}.zip" -C $out sora-rs.exe portable.txt README.md LICENSE
           if ($LASTEXITCODE) { exit 1 }
 
       - uses: actions/upload-artifact@v5
         with:
           name: windows-${{ matrix.name }}
           path: |
-            installer/Output/ytm-hires-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
-            installer/Output/ytm-hires-portable-${{ env.VERSION }}${{ matrix.suffix }}.zip
+            installer/Output/sora.rs-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
+            installer/Output/sora.rs-portable-${{ env.VERSION }}${{ matrix.suffix }}.zip
           if-no-files-found: error
 
   linux:

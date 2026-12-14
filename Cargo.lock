@@ -8156,8 +8156,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "ytm-rs"
-version = "0.4.1"
+name = "sora-rs"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -35,7 +35,11 @@ pub fn parse(arg: &str) -> Option<String> {
     let arg = arg.trim().trim_matches('"');
     let (scheme, rest) = arg.split_once("://")?;
     let rest = rest.split('#').next().unwrap_or("");
-    if scheme.eq_ignore_ascii_case("ytm-hires") || scheme.eq_ignore_ascii_case("ytm-rs") {
+    if scheme.eq_ignore_ascii_case("sora-rs")
+        || scheme.eq_ignore_ascii_case("sora")
+        || scheme.eq_ignore_ascii_case("ytm-hires")
+        || scheme.eq_ignore_ascii_case("ytm-rs")
+    {
         // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let path = path.trim_end_matches('/');
@@ -128,7 +132,7 @@ fn pipe_name() -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    format!(r"\\.\pipe\ytm-hires-jam-{user}{}", profile_suffix())
+    format!(r"\\.\pipe\sora-rs-jam-{user}{}", profile_suffix())
 }
 
 /// Empty, or `-HASH` of a dev profile's `YTM_DATA_DIR`.
@@ -211,7 +215,7 @@ mod unix {
 
     /// The socket and its lock file in `dir`.
     pub(super) fn paths(dir: &Path) -> (PathBuf, PathBuf) {
-        let name = format!("ytm-hires-jam{}", super::profile_suffix());
+        let name = format!("sora-rs-jam{}", super::profile_suffix());
         (dir.join(format!("{name}.sock")), dir.join(format!("{name}.lock")))
     }
 
@@ -432,16 +436,16 @@ mod win {
         }
     }
 
-    /// Register the `ytm-hires:` URL protocol for this user, pointing at this exe.
+    /// Register the `sora-rs:` URL protocol for this user, pointing at this exe.
     /// Call only from an installed copy, so dev builds don't take the protocol over.
     pub fn register_protocol() {
         match std::env::current_exe() {
             Ok(exe) => {
-                if let Err(e) = register_at(HKEY_CURRENT_USER, r"Software\Classes\ytm-hires", &exe.to_string_lossy()) {
-                    log::warn!("registering the ytm-hires: protocol: {e}");
+                if let Err(e) = register_at(HKEY_CURRENT_USER, r"Software\Classes\sora-rs", &exe.to_string_lossy()) {
+                    log::warn!("registering the sora-rs: protocol: {e}");
                 }
             }
-            Err(e) => log::warn!("registering the ytm-hires: protocol: {e}"),
+            Err(e) => log::warn!("registering the sora-rs: protocol: {e}"),
         }
     }
 
@@ -462,7 +466,7 @@ mod win {
             }
             .ok()
         };
-        set("", "", "URL:ytm-hires Protocol")?;
+        set("", "", "URL:sora.rs Protocol")?;
         set("", "URL Protocol", "")?;
         set("DefaultIcon", "", &format!("\"{exe}\",0"))?;
         set(r"shell\open\command", "", &format!("\"{exe}\" \"%1\""))
@@ -615,7 +619,7 @@ mod tests {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()));
             let _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()));
         }
-        assert_eq!(results.0, "URL:ytm-hires Protocol");
+        assert_eq!(results.0, "URL:sora.rs Protocol");
         assert_eq!(results.1, "");
         assert_eq!(results.2, r#""C:\x\ytm-rs.exe",0"#);
         assert_eq!(results.3, r#""C:\x\ytm-rs.exe" "%1""#);

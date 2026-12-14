@@ -32,7 +32,9 @@ use crate::theme::{self, icon};
 /// `MIN_W` to `MAX_W` by its sides.
 pub const SIZE: Vec2 = vec2(400.0, 112.0);
 /// Height added below the strip's player row while its lyrics panel is open.
-const STRIP_LYRICS_H: f32 = 112.0;
+const STRIP_LYRICS_H: f32 = 124.0;
+/// Total height of the strip while in lyrics-only mode (player controls hidden).
+const LYRICS_ONLY_H: f32 = 132.0;
 const MIN_W: f32 = 330.0;
 const MAX_W: f32 = 720.0;
 /// Kept above other windows until unpinned.
@@ -145,7 +147,7 @@ mod shape {
     fn restore_msg() -> u32 {
         static MSG: OnceLock<u32> = OnceLock::new();
         // SAFETY: a constant, NUL-terminated name.
-        *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("ytm-hires mini player restore")) })
+        *MSG.get_or_init(|| unsafe { RegisterWindowMessageW(w!("sora.rs mini player restore")) })
     }
 
     pub fn init(hwnd: *mut std::ffi::c_void) {
@@ -400,9 +402,16 @@ impl Place {
     }
 }
 
-/// Height of the strip mini player with its lyrics panel on or off.
-fn strip_height_for(lyrics: bool) -> f32 {
-    if lyrics { SIZE.y + STRIP_LYRICS_H } else { SIZE.y }
+/// Height of the strip mini player across its three states: player only, player + lyrics,
+/// and floating lyrics only (player hidden).
+fn strip_height_for(lyrics: bool, lyrics_only: bool) -> f32 {
+    if !lyrics {
+        SIZE.y
+    } else if lyrics_only {
+        LYRICS_ONLY_H
+    } else {
+        SIZE.y + STRIP_LYRICS_H
+    }
 }
 
 /// Outer window top (physical pixels) after toggling the strip's lyrics panel by `delta_h`
@@ -542,6 +551,18 @@ pub struct Mini {
     full_spaces: Option<objc2_app_kit::NSWindowCollectionBehavior>,
     /// The card's lyrics button is on: its body is the lyrics.
     lyrics: bool,
+    /// Hide the strip's player controls and show only floating auto-scrolling lyrics.
+    pub lyrics_only: bool,
+    /// How solid the strip's (and lyrics-only overlay's) background is, 0–100%.
+    pub strip_opacity: f32,
+    /// Until when manual wheel scrolling holds plain unsynced lyrics still (app time, s).
+    plain_user_until: f64,
+    /// Last song ID rendered in plain unsynced strip lyrics, so a new song starts at top.
+    plain_lyric_id: String,
+    /// Last known scrollable overflow height of plain unsynced strip lyrics.
+    plain_max_scroll: f32,
+    /// Smoothed scroll offset for plain unsynced strip lyrics.
+    plain_scroll_y: f32,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
     pub lyrics_autohide: bool,
     /// A two-finger swipe over it moves it to a screen corner, instead of scrolling.
@@ -654,6 +675,12 @@ impl Mini {
             full_spaces: None,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
+            lyrics_only: get("mini_lyrics_only").is_some_and(|v| v == "1"),
+            strip_opacity: get("mini_strip_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(0.0, 100.0),
+            plain_user_until: f64::NEG_INFINITY,
+            plain_lyric_id: String::new(),
+            plain_max_scroll: 0.0,
+            plain_scroll_y: 0.0,
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
             swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
@@ -854,7 +881,7 @@ impl Mini {
     }
 
     fn strip_height(&self) -> f32 {
-        strip_height_for(self.lyrics)
+        strip_height_for(self.lyrics, self.lyrics_only)
     }
 
     fn strip_target(&self, target: Place, frame: Vec2) -> Place {
@@ -870,7 +897,7 @@ impl Mini {
         };
         let px = target.scale * target.zoom;
         let outer_h = (SIZE.y + frame.y) * px;
-        let delta_h = (STRIP_LYRICS_H * px).round();
+        let delta_h = ((h - SIZE.y) * px).round();
         let y = strip_toggle_y(target.y, outer_h, (area.top(), area.bottom()), delta_h, MARGIN * target.scale);
         Place { y, h, ..target }
     }
@@ -886,6 +913,8 @@ impl Mini {
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
+        storage.set_string("mini_lyrics_only", if self.lyrics_only { "1" } else { "0" }.into());
+        storage.set_string("mini_strip_opacity", self.strip_opacity.round().to_string());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
         storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
@@ -939,6 +968,22 @@ impl Mini {
     /// changing size): the window around it is see-through.
     pub fn pill_showing(&self) -> bool {
         pill_now() && self.on
+    }
+
+    /// The strip (or its floating lyrics-only mode) is currently composited see-through.
+    pub fn strip_see_through(&self) -> bool {
+        self.on
+            && !video_active()
+            && !pill_active()
+            && crate::renderer::active() == crate::renderer::Renderer::OpenGl
+            && (self.strip_opacity < 99.5 || self.lyrics_only)
+    }
+
+    fn clear_shape(&mut self) {
+        if self.shape.is_some() {
+            self.shape = None;
+            crate::fullscreen::set_window_shape(None);
+        }
     }
 
     /// This mini player's last place.
@@ -1061,18 +1106,25 @@ impl Mini {
         self.lyrics
     }
 
-    pub fn set_lyrics(&mut self, ctx: &egui::Context, on: bool) {
-        if self.lyrics == on {
-            return;
-        }
-        self.lyrics = on;
-        if self.showing() && !video_active() && !pill_active() {
+    pub fn lyrics_only_on(&self) -> bool {
+        self.lyrics && self.lyrics_only
+    }
+
+    pub fn cycle_strip_opacity(&mut self) {
+        const STEPS: [f32; 5] = [100.0, 75.0, 45.0, 15.0, 0.0];
+        let next = STEPS.into_iter().find(|&s| s < self.strip_opacity - 4.0).unwrap_or(100.0);
+        self.strip_opacity = next;
+    }
+
+    fn resize_strip_from(&mut self, ctx: &egui::Context, old_h: f32) {
+        let new_h = self.strip_height();
+        if self.showing() && !video_active() && !pill_active() && (new_h - old_h).abs() >= 0.5 {
             let ppp = ctx.pixels_per_point();
             let scale = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or_else(|| ppp / ctx.zoom_factor());
             if std::env::var_os("YTM_BACKGROUND").is_none()
                 && let (Some(outer), Some(area)) = (ctx.input(|i| i.viewport().outer_rect), (self.screens.work_area)())
             {
-                let delta_h = (if on { STRIP_LYRICS_H } else { -STRIP_LYRICS_H } * ppp).round();
+                let delta_h = ((new_h - old_h) * ppp).round();
                 let old_y = (outer.min.y * ppp).round();
                 let new_y = strip_toggle_y(old_y, (outer.height() * ppp).round(), (area.top(), area.bottom()), delta_h, MARGIN * scale);
                 if (new_y - old_y).abs() >= 1.0 {
@@ -1082,9 +1134,34 @@ impl Mini {
             }
             self.limits(ctx, true);
             let w = ctx.content_rect().width().clamp(MIN_W, MAX_W);
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(w, self.strip_height())));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(w, new_h)));
         }
         ctx.request_repaint();
+    }
+
+    pub fn set_lyrics(&mut self, ctx: &egui::Context, on: bool) {
+        if self.lyrics == on && (on || !self.lyrics_only) {
+            return;
+        }
+        let old_h = self.strip_height();
+        self.lyrics = on;
+        if !on {
+            self.lyrics_only = false;
+        }
+        self.resize_strip_from(ctx, old_h);
+    }
+
+    /// Hide the player controls to show floating lyrics only (`true`), or restore the
+    /// player controls above the lyrics (`false`).
+    pub fn set_lyrics_only(&mut self, ctx: &egui::Context, only: bool) {
+        let target_lyrics = true;
+        if self.lyrics == target_lyrics && self.lyrics_only == only {
+            return;
+        }
+        let old_h = self.strip_height();
+        self.lyrics = target_lyrics;
+        self.lyrics_only = only;
+        self.resize_strip_from(ctx, old_h);
     }
 
     #[cfg(target_os = "macos")]
@@ -1314,6 +1391,8 @@ impl Mini {
             }
             self.shape = None;
             crate::fullscreen::set_window_shape(None);
+        } else if !to_mini {
+            self.clear_shape();
         }
         if to_mini {
             self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
@@ -1413,104 +1492,192 @@ impl Mini {
 }
 
 /// The strip: cover, title and artists, rating and playback controls, a seek
-/// line along the bottom, and pin / full window / close at the top right.
+/// line along the bottom, and pin / full window / close / opacity / lyrics-only at the top right.
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
+    let see_through = app.mini.strip_see_through();
+    let lyrics_only = app.mini.lyrics_only_on();
+    let corner_r = if see_through {
+        let cr = if lyrics_only { 14.0 } else { 12.0 };
+        app.mini.shape_to(&ctx, r, cr);
+        cr
+    } else {
+        app.mini.clear_shape();
+        0.0
+    };
+    let opengl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+    let bg_alpha = if opengl { (app.mini.strip_opacity / 100.0).clamp(0.0, 1.0) } else { 1.0 };
+
     // Its background moves the window; a double-click goes back to the full window.
     if titlebar::drag_strip(ui, r, "mini").double_clicked() {
         app.actions.push(Action::Mini(false));
     }
-    ui.painter().rect_filled(r, 0.0, theme::panel(0.18));
+
+    let base = super::shell::base_color(app);
+    if bg_alpha > 0.004 {
+        let surface = theme::lerp_color(base, if theme::light() { Color32::WHITE } else { Color32::from_rgb(20, 23, 30) }, 0.16);
+        ui.painter().rect_filled(r, corner_r, surface.gamma_multiply(bg_alpha));
+        let border_a = (0.18 * bg_alpha).clamp(0.04, 0.22);
+        ui.painter().rect_stroke(r, corner_r, egui::Stroke::new(1.0 / ctx.pixels_per_point(), theme::glass(border_a)), egui::StrokeKind::Inside);
+    }
 
     let track = app.current().cloned();
+    let scope = ui.scope_id();
+    let btn_id = move |key: &str| scope.with(("mini-btn", key));
+    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| {
+        ["close", "full", "pin", "opacity", "lyrics-only", "lyrics", "lo-prev", "lo-play", "lo-next"].iter().any(|k| btn_id(k) == f)
+    });
+    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
+    let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
+
+    if lyrics_only {
+        strip_lyrics_only(app, ui, r, track.as_ref(), bg_alpha, reveal, now);
+        return;
+    }
+
     let pad = 12.0;
-    let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(SIZE.y - 2.0 * pad - 4.0));
+    let art_side = SIZE.y - 2.0 * pad - 4.0;
+    let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(art_side));
+    let art_r = (theme::thumb_radius() + 2.0).min(10.0);
     match &track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 1.0, 1.0),
+        Some(t) => {
+            paint_cover(ui, art, &t.thumbs, art_r, 1.0);
+            ui.painter().rect_stroke(art, art_r, egui::Stroke::new(1.0 / ctx.pixels_per_point(), theme::glass(0.14)), egui::StrokeKind::Inside);
+        }
         None => {
-            ui.painter().rect_filled(art, theme::thumb_radius() + 1.0, theme::glass_panel(0.08));
-            icon_at(ui, art.center(), icon::MUSIC, 28.0, theme::text_faint());
+            ui.painter().rect_filled(art, art_r, theme::glass_panel(0.08));
+            icon_at(ui, art.center(), icon::MUSIC, 26.0, theme::text_faint());
         }
     }
     // The wheel over the cover sets the volume.
     app.volume_wheel.cover(ui, art, false);
 
-    // Leave the title the full row until the window controls appear.
-    let scope = ui.scope_id();
-    // By a key, not the label: the pin's changes, and its focus has to stay.
-    let btn_id = move |key: &str| scope.with(("mini-btn", key));
-    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin", "lyrics"].iter().any(|k| btn_id(k) == f));
-    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
-    let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
-    let count = if own_close_button() { 4.0 } else { 3.0 };
+    let count = 4.0 + if opengl { 1.0 } else { 0.0 } + if own_close_button() { 1.0 } else { 0.0 };
 
-    // Title and artists.
-    let x0 = art.right() + 12.0;
+    // Title, optional Lossless/Hi-Res signal tag, and artists.
+    let x0 = art.right() + 13.0;
     let x1 = r.right() - 10.0;
     let text_w = (x1 - x0).max(20.0);
-    let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
+    let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { (text_w - 28.0 * count).max(20.0) } else { text_w };
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
         None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
     };
     let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), title_w);
+    let low_bg = bg_alpha < 0.45;
+    let title_fg = if low_bg { Color32::WHITE } else { theme::text() };
+    let dim_fg = if low_bg { Color32::from_white_alpha(210) } else { theme::text_dim() };
+    if low_bg {
+        let scrim = Rect::from_min_max(pos2(x0 - 6.0, art.top() - 2.0), pos2(x1 + 2.0, art.bottom() + 2.0));
+        ui.painter().rect_filled(scrim, 8.0, Color32::from_black_alpha(((0.48 - bg_alpha) * 190.0).clamp(40.0, 115.0) as u8));
+    }
+    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), title_fg, title_w);
     if let Some(t) = &track {
         named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
     }
-    text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
-
-    if !cfg!(target_os = "macos") {
-        let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
-        // Opaque, so the title under it fades out instead of showing through.
-        let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
-        ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
+    let mut artist_x = x0;
+    if let Some((bits, rate)) = app.audio.status.flac_spec() {
+        let (short, tip) = crate::hires::badge_text(bits, rate);
+        let accent = app.accent_color();
+        let tag_fg = if low_bg || !theme::light() { Color32::from_rgb(125, 226, 209) } else { theme::deepen(accent, Color32::WHITE, 4.5) };
+        let g = ui.painter().layout_no_wrap(short.to_owned(), theme::bold(9.0), tag_fg);
+        let tag_r = Rect::from_min_size(pos2(artist_x, art.top() + 23.0), vec2(g.size().x + 8.0, 14.0));
+        if tag_r.right() + 24.0 < x1 {
+            ui.painter().rect_filled(tag_r, 3.0, theme::with_alpha(tag_fg, 0.16));
+            ui.painter().rect_stroke(tag_r, 3.0, egui::Stroke::new(0.8, theme::with_alpha(tag_fg, 0.45)), egui::StrokeKind::Inside);
+            ui.painter().galley(pos2(tag_r.left() + 4.0, tag_r.center().y - g.size().y / 2.0), g, tag_fg);
+            ui.interact(tag_r, ui.scope_id().with("mini-flac"), Sense::hover()).on_hover_text(tip);
+            artist_x = tag_r.right() + 6.0;
+        }
     }
+    text_at(ui, pos2(artist_x, art.top() + 22.0), &artists, theme::regular(12.5), dim_fg, (x1 - artist_x).max(12.0));
+
+    if !cfg!(target_os = "macos") && reveal > 0.001 {
+        let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 28.0 * count - 4.0, r.top() + 4.0), pos2(r.right() - 4.0, r.top() + 36.0));
+        let pill = if low_bg {
+            Color32::from_black_alpha(196)
+        } else {
+            theme::lerp_color(base, if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55)
+        };
+        ui.painter().rect_filled(backdrop, 8.0, pill.gamma_multiply(reveal));
+        ui.painter().rect_stroke(backdrop, 8.0, egui::Stroke::new(1.0 / ctx.pixels_per_point(), theme::glass(0.16 * reveal)), egui::StrokeKind::Inside);
+    }
+
+    let accent = app.accent_color();
     let mut bx = r.right() - 6.0;
-    let mut top_btn = |ui: &mut Ui, glyph: char, key: &str, name: &str, close: bool, active_fg: Option<Color32>| -> bool {
-        let b = Rect::from_min_size(pos2(bx - 28.0, r.top() + 6.0), Vec2::splat(28.0));
-        bx -= 30.0;
+    let mut top_slot = |ui: &mut Ui, key: &str, name: &str, close: bool, active_fg: Option<Color32>, draw: &dyn Fn(&Ui, Pos2, f32, Color32)| -> (bool, egui::Response) {
+        let b = Rect::from_min_size(pos2(bx - 26.0, r.top() + 7.0), Vec2::splat(26.0));
+        bx -= 28.0;
         let resp = ui.interact(b, btn_id(key), Sense::click());
         let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let down = resp.is_pointer_button_down_on();
+        let default_idle = if low_bg { Color32::from_white_alpha(205) } else { theme::text_dim() };
+        let default_hot = if low_bg { Color32::WHITE } else { theme::text() };
         let fg = if cfg!(target_os = "macos") {
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), 0.12);
-            active_fg.unwrap_or_else(theme::text).gamma_multiply(0.84 + 0.16 * h)
+            active_fg.unwrap_or(default_hot).gamma_multiply(0.84 + 0.16 * h)
         } else {
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
             if h > 0.0 {
-                let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
+                let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.18 } else { 0.12 } * h) };
                 ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
             }
-            let idle = active_fg.unwrap_or_else(theme::text_dim);
-            theme::lerp_color(idle, if close { Color32::WHITE } else { active_fg.unwrap_or_else(theme::text) }, h)
+            let idle = active_fg.unwrap_or(default_idle);
+            theme::lerp_color(idle, if close { Color32::WHITE } else { active_fg.unwrap_or(default_hot) }, h)
         };
-        icon_at(ui, b.center(), glyph, if down { 13.0 } else { 14.0 }, fg.gamma_multiply(reveal));
+        draw(ui, b.center(), if down { 13.0 } else { 14.0 }, fg.gamma_multiply(reveal));
         if resp.has_focus() {
-            ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, default_hot), egui::StrokeKind::Inside);
         }
-        // Not while still hidden: a quick click there was meant for the strip.
-        resp.clicked() && (reveal > 0.5 || resp.has_focus())
+        let clicked = resp.clicked() && (reveal > 0.5 || resp.has_focus());
+        (clicked, resp)
     };
-    // The system's frame has its own close button.
-    if own_close_button() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, None) {
+
+    if own_close_button() && top_slot(ui, "close", crate::tr!("ui-close"), true, None, &|ui, c, s, fg| icon_at(ui, c, icon::X, s, fg)).0 {
         close_window(app, &ctx);
     }
-    if top_btn(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false, None) {
+    let full_tip = crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M");
+    if top_slot(ui, "full", &full_tip, false, None, &|ui, c, s, fg| icon_at(ui, c, icon::MAXIMIZE_2, s, fg)).0 {
         app.actions.push(Action::Mini(false));
     }
     let pinned = app.mini.pinned;
-    if top_btn(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pinned.then(theme::text)) {
+    let pin_fg = pinned.then_some(if low_bg { Color32::WHITE } else { theme::text() });
+    if top_slot(ui, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pin_fg, &|ui, c, s, fg| {
+        icon_at(ui, c, if pinned { icon::PIN } else { icon::PIN_OFF }, s, fg);
+    }).0 {
         app.mini.set_pinned(&ctx, !pinned);
     }
+    if opengl {
+        let op_tip = format!("{}: {}%", crate::tr!("settings-mini-opacity"), app.mini.strip_opacity.round() as u32);
+        let op_active = (app.mini.strip_opacity < 99.5).then_some(accent);
+        let (clicked, op_resp) = top_slot(ui, "opacity", &op_tip, false, op_active, &|ui, c, s, fg| {
+            super::vector::lucide(ui, super::vector::DROPLET, c, s, fg);
+        });
+        if op_resp.hovered() && reveal > 0.5 {
+            let wheel = super::autoscroll::wheel_y(ui);
+            if wheel != 0.0 {
+                let step = if wheel > 0.0 { 5.0 } else { -5.0 };
+                app.mini.strip_opacity = (app.mini.strip_opacity + step).clamp(0.0, 100.0);
+            }
+        }
+        if clicked {
+            app.mini.cycle_strip_opacity();
+        }
+    }
+    let hide_tip = crate::tr!("player-with-shortcut", action = crate::tr!("settings-mini-hide-player"), key = "Shift+L");
+    if top_slot(ui, "lyrics-only", &hide_tip, false, None, &|ui, c, s, fg| {
+        super::vector::lucide(ui, super::vector::PANEL_TOP_CLOSE, c, s, fg);
+    }).0 {
+        app.mini.set_lyrics_only(&ctx, true);
+    }
     let lyrics = app.mini.lyrics;
-    let accent = app.accent_color();
-    if top_btn(ui, icon::MIC_VOCAL, "lyrics", &crate::tr!("player-with-shortcut", action = crate::tr!("settings-lyrics"), key = "L"), false, lyrics.then_some(accent)) {
+    let lyr_tip = crate::tr!("player-with-shortcut", action = crate::tr!("settings-lyrics"), key = "L");
+    if top_slot(ui, "lyrics", &lyr_tip, false, lyrics.then_some(accent), &|ui, c, s, fg| icon_at(ui, c, icon::MIC_VOCAL, s, fg)).0 {
         app.mini.set_lyrics(&ctx, !lyrics);
     }
 
-    // One group, centred under the text: like, dislike, previous, play, next, volume.
+    // Transport and rating controls under the song metadata.
     let cy = art.bottom() - 17.0;
     let show_dislike = app.rating_settings.player_button;
     let gap = if show_dislike { 36.0 } else { 44.0 };
@@ -1518,8 +1685,16 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let enabled = track.is_some();
     let small = |ui: &mut Ui, c: Pos2, glyph: char, name: &str| -> bool {
         let b = Rect::from_center_size(c, Vec2::splat(34.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(b));
-        widgets::icon_button(&mut child, glyph, 18.0, name, false).clicked()
+        let resp = named(ui.interact(b, ui.scope_id().with(("mini-tr", glyph as u32)), Sense::click()), name)
+            .on_hover_text(name)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        if h > 0.0 {
+            ui.painter().rect_filled(b.shrink(2.0), 7.0, theme::glass(0.12 * h));
+        }
+        widgets::focus_ring(ui, &resp, b.shrink(2.0), 7.0);
+        icon_at(ui, c, glyph, 18.0, theme::lerp_color(dim_fg, title_fg, h));
+        resp.clicked()
     };
     if small(ui, pos2(cx - gap, cy), icon::SKIP_BACK, crate::tr!("ui-previous")) && enabled {
         app.prev();
@@ -1533,14 +1708,16 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let ph = theme::anim_bool(&ctx, presp.id.with("h"), presp.hovered(), 0.15);
     let scale = if presp.is_pointer_button_down_on() { 0.92 } else { 1.0 + 0.05 * ph };
     let c = pr.center();
-    ui.painter().circle_filled(c, 18.0 * scale, if theme::light() { theme::text() } else { Color32::WHITE });
-    play_glyph(app, ui, c, 1.0, theme::on_text(), now);
+    let play_fill = if low_bg || !theme::light() { Color32::WHITE } else { theme::text() };
+    let play_fg = if low_bg || !theme::light() { Color32::from_gray(15) } else { Color32::WHITE };
+    ui.painter().rect_filled(Rect::from_center_size(c, Vec2::splat(34.0 * scale)), 10.0 * scale, play_fill);
+    widgets::focus_ring(ui, &presp, pr, 10.0);
+    play_glyph(app, ui, c, 0.96, play_fg, now);
     if presp.clicked() && enabled {
         app.toggle();
     }
 
     if let Some(t) = &track {
-        // What's heard, like Now playing's menu: a song version standing in for the music video.
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
         let lpos = pos2(cx - gap * if show_dislike { 3.0 } else { 2.0 }, cy);
@@ -1550,10 +1727,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
         let lh = theme::anim_bool(&ctx, lresp.id.with("h"), lresp.hovered(), 0.15);
         let pop = theme::anim_bool(&ctx, ("liked", &t.id), liked, 0.3);
-        ui.painter().circle_filled(lpos, 16.0, theme::glass(0.1 * lh));
+        ui.painter().rect_filled(Rect::from_center_size(lpos, Vec2::splat(30.0)), 7.0, theme::glass(0.1 * lh));
         let size = RATING_ICON_SIZE * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
-        let outline = theme::lerp_color(theme::lerp_color(theme::text_dim(), theme::text(), lh), theme::RED, pop);
-        super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::RED, gesture.progress);
+        let outline = theme::lerp_color(theme::lerp_color(dim_fg, title_fg, lh), accent, pop);
+        super::ratings::unlike_heart(ui, lpos, size, pop, outline, accent, gesture.progress);
         if gesture.hint {
             super::ratings::unlike_hint(ui, &lresp);
         }
@@ -1573,9 +1750,9 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let pct = crate::tr!("player-volume-level", percent = (vol * 100.0).round());
     let vresp = named(vresp, crate::tr!("ui-mute")).on_hover_text(pct).on_hover_cursor(egui::CursorIcon::PointingHand);
     let vh = theme::anim_bool(&ctx, vresp.id.with("h"), vresp.hovered(), 0.15);
-    ui.painter().circle_filled(vpos, 16.0, theme::glass(0.1 * vh));
+    ui.painter().rect_filled(Rect::from_center_size(vpos, Vec2::splat(30.0)), 7.0, theme::glass(0.1 * vh));
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
-    icon_at(ui, vpos, vglyph, 17.0, theme::lerp_color(theme::text_dim(), theme::text(), vh));
+    icon_at(ui, vpos, vglyph, 17.0, theme::lerp_color(dim_fg, title_fg, vh));
     if vresp.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
@@ -1589,23 +1766,163 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let panel_top = r.top() + SIZE.y - 4.0;
     if app.mini.lyrics && r.bottom() - panel_top > 24.0 {
         let panel = Rect::from_min_max(pos2(r.left(), panel_top), r.max);
-        ui.painter().rect_filled(panel, 0.0, theme::panel(0.10));
-        ui.painter().hline(r.left() + 12.0..=r.right() - 12.0, panel_top, egui::Stroke::new(1.0 / ctx.pixels_per_point(), theme::glass(0.14)));
+        if bg_alpha > 0.04 {
+            ui.painter().rect_filled(panel, corner_r, theme::panel(0.10 * bg_alpha));
+            ui.painter().hline(r.left() + 12.0..=r.right() - 12.0, panel_top, egui::Stroke::new(1.0 / ctx.pixels_per_point(), theme::glass(0.14 * bg_alpha.max(0.35))));
+        }
         let area = Rect::from_min_max(pos2(r.left() + 14.0, panel_top + 6.0), pos2(r.right() - 14.0, r.bottom() - 8.0));
-        strip_lyrics(app, ui, area, now);
+        strip_lyrics(app, ui, area, bg_alpha, false, now);
     }
 
     seek_line(app, ui, r, track.as_ref());
 }
 
-/// Synced karaoke (or scrollable plain) lyrics in the strip's bottom panel, below the player.
-fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, now: f64) {
-    if app.current().is_none() {
+/// Floating lyrics-only mode: hides the player header completely at rest, revealing a
+/// compact transport + show-player + opacity bar only on hover or keyboard focus.
+fn strip_lyrics_only(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::Track>, bg_alpha: f32, reveal: f32, now: f64) {
+    let ctx = ui.ctx().clone();
+    let opengl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+    let accent = app.accent_color();
+    let top_pad = 8.0 + 26.0 * reveal;
+    let lyric_area = Rect::from_min_max(pos2(r.left() + 16.0, r.top() + top_pad), pos2(r.right() - 16.0, r.bottom() - 10.0));
+    strip_lyrics(app, ui, lyric_area, bg_alpha, true, now);
+
+    if reveal <= 0.001 {
+        if bg_alpha > 0.25 {
+            let total = song_length(app, track);
+            if total > 0.0 {
+                let pos = app.seek_drag.unwrap_or(app.audio.status.position_smooth().as_secs_f32()).min(total);
+                let line = Rect::from_min_max(pos2(r.left() + 10.0, r.bottom() - 2.0), pos2(r.right() - 10.0, r.bottom()));
+                ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * (pos / total), 2.0)), 1.0, theme::with_alpha(accent, 0.65));
+            }
+        }
         return;
     }
+
+    let scope = ui.scope_id();
+    let btn_id = move |key: &str| scope.with(("mini-btn", key));
+    let pill_bg = Color32::from_black_alpha((208.0 * reveal) as u8);
+    let pill_border = egui::Stroke::new(1.0 / ctx.pixels_per_point(), Color32::from_white_alpha((44.0 * reveal) as u8));
+
+    // Top-left compact playback pill: previous, play/pause, next.
+    let enabled = track.is_some();
+    let left_pill = Rect::from_min_size(pos2(r.left() + 6.0, r.top() + 5.0), vec2(92.0, 28.0));
+    ui.painter().rect_filled(left_pill, 8.0, pill_bg);
+    ui.painter().rect_stroke(left_pill, 8.0, pill_border, egui::StrokeKind::Inside);
+    let song_tip = track.map_or_else(|| crate::tr!("player-nothing-playing").to_owned(), |t| format!("{} - {}", t.title, t.artist_line()));
+    let mini_action = |ui: &mut Ui, x: f32, key: &str, name: &str, draw: &dyn Fn(&Ui, Pos2, Color32)| -> bool {
+        let b = Rect::from_min_size(pos2(x, r.top() + 6.0), Vec2::splat(26.0));
+        let resp = named(ui.interact(b, btn_id(key), Sense::click()), name)
+            .on_hover_text(format!("{name}\n{song_tip}"))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        if h > 0.0 {
+            ui.painter().rect_filled(b, 6.0, Color32::from_white_alpha((32.0 * h * reveal) as u8));
+        }
+        if resp.has_focus() {
+            ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Inside);
+        }
+        let fg = Color32::from_white_alpha(((210.0 + 45.0 * h) * reveal) as u8);
+        draw(ui, b.center(), fg);
+        resp.clicked() && (reveal > 0.5 || resp.has_focus())
+    };
+    if mini_action(ui, r.left() + 9.0, "lo-prev", crate::tr!("ui-previous"), &|ui, c, fg| icon_at(ui, c, icon::SKIP_BACK, 14.0, fg)) && enabled {
+        app.prev();
+    }
+    let play_label = if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") };
+    if mini_action(ui, r.left() + 39.0, "lo-play", play_label, &|ui, c, fg| play_glyph(app, ui, c, 0.85, fg, now)) && enabled {
+        app.toggle();
+    }
+    if mini_action(ui, r.left() + 69.0, "lo-next", crate::tr!("ui-next"), &|ui, c, fg| icon_at(ui, c, icon::SKIP_FORWARD, 14.0, fg)) && enabled {
+        app.next();
+    }
+
+    // Top-right toolbar pill: show player, opacity, pin, full window, close.
+    let right_count = 3.0 + if opengl { 1.0 } else { 0.0 } + if own_close_button() { 1.0 } else { 0.0 };
+    let right_pill = Rect::from_min_max(pos2(r.right() - 8.0 - 28.0 * right_count, r.top() + 5.0), pos2(r.right() - 6.0, r.top() + 33.0));
+    ui.painter().rect_filled(right_pill, 8.0, pill_bg);
+    ui.painter().rect_stroke(right_pill, 8.0, pill_border, egui::StrokeKind::Inside);
+
+    let mut bx = r.right() - 8.0;
+    let mut tool_btn = |ui: &mut Ui, key: &str, name: &str, close: bool, active_fg: Option<Color32>, draw: &dyn Fn(&Ui, Pos2, Color32)| -> (bool, egui::Response) {
+        let b = Rect::from_min_size(pos2(bx - 26.0, r.top() + 6.0), Vec2::splat(26.0));
+        bx -= 28.0;
+        let resp = named(ui.interact(b, btn_id(key), Sense::click()), name)
+            .on_hover_text(name)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        if h > 0.0 {
+            let fill = if close {
+                Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h * reveal)
+            } else {
+                Color32::from_white_alpha((34.0 * h * reveal) as u8)
+            };
+            ui.painter().rect_filled(b, 6.0, fill);
+        }
+        if resp.has_focus() {
+            ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Inside);
+        }
+        let base_fg = active_fg.unwrap_or(Color32::from_white_alpha(212));
+        let fg = theme::lerp_color(base_fg, Color32::WHITE, h).gamma_multiply(reveal);
+        draw(ui, b.center(), fg);
+        (resp.clicked() && (reveal > 0.5 || resp.has_focus()), resp)
+    };
+
+    if own_close_button() && tool_btn(ui, "close", crate::tr!("ui-close"), true, None, &|ui, c, fg| icon_at(ui, c, icon::X, 14.0, fg)).0 {
+        close_window(app, &ctx);
+    }
+    let full_tip = crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M");
+    if tool_btn(ui, "full", &full_tip, false, None, &|ui, c, fg| icon_at(ui, c, icon::MAXIMIZE_2, 14.0, fg)).0 {
+        app.actions.push(Action::Mini(false));
+    }
+    let pinned = app.mini.pinned;
+    if tool_btn(ui, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pinned.then_some(Color32::WHITE), &|ui, c, fg| {
+        icon_at(ui, c, if pinned { icon::PIN } else { icon::PIN_OFF }, 14.0, fg);
+    }).0 {
+        app.mini.set_pinned(&ctx, !pinned);
+    }
+    if opengl {
+        let op_tip = format!("{}: {}%", crate::tr!("settings-mini-opacity"), app.mini.strip_opacity.round() as u32);
+        let (clicked, op_resp) = tool_btn(ui, "opacity", &op_tip, false, (app.mini.strip_opacity < 99.5).then_some(accent), &|ui, c, fg| {
+            super::vector::lucide(ui, super::vector::DROPLET, c, 14.0, fg);
+        });
+        if op_resp.hovered() && reveal > 0.5 {
+            let wheel = super::autoscroll::wheel_y(ui);
+            if wheel != 0.0 {
+                let step = if wheel > 0.0 { 5.0 } else { -5.0 };
+                app.mini.strip_opacity = (app.mini.strip_opacity + step).clamp(0.0, 100.0);
+            }
+        }
+        if clicked {
+            app.mini.cycle_strip_opacity();
+        }
+    }
+    let show_tip = crate::tr!("player-with-shortcut", action = crate::tr!("settings-mini-show-player"), key = "Shift+L");
+    if tool_btn(ui, "lyrics-only", &show_tip, false, Some(accent), &|ui, c, fg| {
+        super::vector::lucide(ui, super::vector::PANEL_TOP_OPEN, c, 14.0, fg);
+    }).0 {
+        app.mini.set_lyrics_only(&ctx, false);
+    }
+
+    let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(r));
+    faded.multiply_opacity(reveal);
+    seek_line(app, &mut faded, r, track);
+}
+
+/// Synced karaoke (or auto-scrolling plain) lyrics in the strip's bottom panel or lyrics-only overlay.
+fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, bg_alpha: f32, lyrics_only: bool, now: f64) {
+    let Some(track) = app.current().cloned() else {
+        return;
+    };
+    let low_bg = bg_alpha < 0.45;
+    if low_bg {
+        let pad = area.expand2(vec2(6.0, 2.0));
+        ui.painter().rect_filled(pad, 10.0, Color32::from_black_alpha(((0.48 - bg_alpha) * 195.0).clamp(52.0, 128.0) as u8));
+    }
+    let msg_color = if low_bg { Color32::from_white_alpha(220) } else { theme::text_dim() };
     let message = |ui: &Ui, msg: &str| {
-        let g = widgets::galley(ui, msg, theme::regular(13.0), theme::text_dim(), (area.width() - 24.0).max(20.0));
-        ui.painter().galley(area.center() - g.size() / 2.0, g, theme::text_dim());
+        let g = widgets::galley(ui, msg, theme::regular(13.0), msg_color, (area.width() - 24.0).max(20.0));
+        ui.painter().galley(area.center() - g.size() / 2.0, g, msg_color);
     };
     let Some((id, set)) = app.lyrics.as_ref() else {
         return message(ui, crate::tr!("player-loading-lyrics"));
@@ -1614,15 +1931,46 @@ fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, now: f64) {
         return message(ui, crate::tr!("player-no-lyrics"));
     };
     if lyrics.sync == crate::lyrics::Sync::None {
+        let id_owned = id.clone();
+        if app.mini.plain_lyric_id != id_owned {
+            app.mini.plain_lyric_id.clone_from(&id_owned);
+            app.mini.plain_user_until = f64::NEG_INFINITY;
+            app.mini.plain_max_scroll = 0.0;
+            app.mini.plain_scroll_y = 0.0;
+        }
+        let hovered = ui.rect_contains_pointer(area);
+        let wheel = if hovered { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        if wheel != 0.0 && !super::autoscroll::probing(ui.ctx()) {
+            app.mini.plain_user_until = now + 3.5;
+            app.mini.plain_scroll_y = (app.mini.plain_scroll_y - wheel).clamp(0.0, app.mini.plain_max_scroll);
+        }
+        let total = song_length(app, Some(&track));
+        let pos = app.audio.status.position_smooth().as_secs_f32();
+        let auto_follow = now >= app.mini.plain_user_until && total > 1.0 && app.mini.plain_max_scroll > 1.0;
+        if auto_follow {
+            let frac = (pos / total).clamp(0.0, 1.0);
+            let target = app.mini.plain_max_scroll * frac;
+            let dt = ui.input(|i| i.stable_dt).clamp(0.005, 0.1);
+            app.mini.plain_scroll_y += (target - app.mini.plain_scroll_y) * (1.0 - (-6.0 * dt).exp());
+            if app.playing() {
+                super::pace::repaint_after(ui.ctx(), Duration::from_millis(33));
+            }
+        }
         let style = app.lyric_prefs.style(app.look());
         let weight = app.lyric_prefs.weight.unwrap_or(style.weight);
-        let size = (14.5 * app.lyric_prefs.text_scale).round().clamp(11.0, 26.0);
-        let color = theme::text().gamma_multiply(0.88);
+        let base_pt = if lyrics_only { 16.0 } else { 14.5 };
+        let size = (base_pt * app.lyric_prefs.text_scale).round().clamp(11.0, 26.0);
+        let color = if low_bg { Color32::WHITE } else { theme::text().gamma_multiply(0.92) };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
         child.set_clip_rect(area.intersect(ui.clip_rect()));
         let mut copied = None;
-        egui::ScrollArea::vertical().id_salt(("strip-plain-lyrics", id)).auto_shrink([false, false]).show(&mut child, |ui| {
+        let mut scroll = egui::ScrollArea::vertical().id_salt(("strip-plain-lyrics", &id_owned)).auto_shrink([false, false]);
+        if auto_follow {
+            scroll = scroll.vertical_scroll_offset(app.mini.plain_scroll_y);
+        }
+        let out = scroll.show(&mut child, |ui| {
             ui.vertical_centered(|ui| {
+                ui.add_space(area.height() * 0.25);
                 for (i, l) in lyrics.lines.iter().enumerate() {
                     if l.text.trim().is_empty() {
                         ui.add_space(size * 0.45);
@@ -1631,10 +1979,15 @@ fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, now: f64) {
                     let font = theme::lyric_font_for(&style.font, weight, size, &l.text);
                     let resp = ui.add(egui::Label::new(egui::RichText::new(&l.text).font(font).color(color)).sense(Sense::CLICK));
                     copied = super::karaoke::copy_menu(&resp, lyrics, i).or(copied);
-                    ui.add_space(2.0);
+                    ui.add_space(3.0);
                 }
+                ui.add_space(area.height() * 0.25);
             });
         });
+        app.mini.plain_max_scroll = (out.content_size.y - out.inner_rect.height()).max(0.0);
+        if !auto_follow {
+            app.mini.plain_scroll_y = out.state.offset.y;
+        }
         super::nowplaying::copied_toast(app, copied);
         return;
     }
@@ -1643,6 +1996,8 @@ fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, now: f64) {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         "strip".hash(&mut h);
+        lyrics_only.hash(&mut h);
+        low_bg.hash(&mut h);
         id.hash(&mut h);
         lyrics.provider.key().hash(&mut h);
         lyrics.unison.hash(&mut h);
@@ -1666,6 +2021,11 @@ fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, now: f64) {
     let t = credit_due(app, lyrics, t, off).map_or(t, |end| t.max(end + 0.05));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(area.intersect(ui.clip_rect()));
+    let ink = if low_bg {
+        None
+    } else {
+        theme::light().then_some(theme::text())
+    };
     let frame = super::karaoke::Frame {
         lyrics: full,
         key,
@@ -1682,11 +2042,11 @@ fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, now: f64) {
             scale: app.lyric_prefs.text_scale,
             weight: app.lyric_prefs.weight,
             deco_scale: app.lyric_prefs.deco_scale,
-            size: Some(18.0),
+            size: Some(if lyrics_only { 18.5 } else { 16.5 }),
             anchor: Some(0.5),
-            padding: Some(6.0),
-            ink: theme::light().then_some(Color32::BLACK),
-            follow: false,
+            padding: Some(5.0),
+            ink,
+            follow: true,
             active_row: false,
         },
         fullscreen: false,
@@ -2293,9 +2653,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             size: None,
             anchor: None,
             padding: None,
-            // The card goes light in light mode: its lyrics go black to stay readable.
-            ink: theme::light().then_some(Color32::BLACK),
-            follow: false,
+            ink: theme::light().then_some(theme::text()),
+            follow: true,
             active_row: false,
         },
         fullscreen: false,
@@ -3286,8 +3645,10 @@ mod tests {
 
     #[test]
     fn strip_lyrics_toggle_keeps_bottom_corner_above_taskbar_and_top_still_elsewhere() {
-        assert_eq!(strip_height_for(false), SIZE.y);
-        assert_eq!(strip_height_for(true), SIZE.y + STRIP_LYRICS_H);
+        assert_eq!(strip_height_for(false, false), SIZE.y);
+        assert_eq!(strip_height_for(false, true), SIZE.y);
+        assert_eq!(strip_height_for(true, false), SIZE.y + STRIP_LYRICS_H);
+        assert_eq!(strip_height_for(true, true), LYRICS_ONLY_H);
         let area = (0.0, 1400.0);
         // Bottom corner (16 px above the taskbar): grows upwards, folds back to the corner.
         let corner_y = 1400.0 - SIZE.y - MARGIN;
@@ -3295,6 +3656,11 @@ mod tests {
         assert_eq!(lifted, corner_y - STRIP_LYRICS_H);
         assert_eq!(strip_base_y(lifted, SIZE.y + STRIP_LYRICS_H, area.1, STRIP_LYRICS_H, MARGIN), corner_y);
         assert_eq!(strip_toggle_y(lifted, SIZE.y + STRIP_LYRICS_H, area, -STRIP_LYRICS_H, MARGIN), corner_y);
+        // Switching from Player + Lyrics to Lyrics Only near the bottom keeps the bottom edge above the taskbar.
+        let to_only_delta = LYRICS_ONLY_H - (SIZE.y + STRIP_LYRICS_H);
+        let only_y = strip_toggle_y(lifted, SIZE.y + STRIP_LYRICS_H, area, to_only_delta, MARGIN);
+        assert_eq!(only_y, 1400.0 - LYRICS_ONLY_H - MARGIN);
+        assert_eq!(strip_base_y(only_y, LYRICS_ONLY_H, area.1, LYRICS_ONLY_H - SIZE.y, MARGIN), corner_y);
         // Top corner and mid-screen: the top player row stays under the pointer both ways.
         for y in [16.0, 480.0] {
             let opened = strip_toggle_y(y, SIZE.y, area, STRIP_LYRICS_H, MARGIN);

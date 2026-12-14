@@ -654,3 +654,10 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+
+settings-mini-lyrics-only = Lyrics only
+settings-mini-lyrics-only-desc = Hide the player controls and keep just the auto-scrolling lyrics. Point at it to bring the controls back. Shift+L switches.
+settings-mini-opacity = Background opacity
+settings-mini-opacity-desc = How solid the mini player is. Lower lets the desktop show through behind the lyrics.
+settings-mini-hide-player = Hide player
+settings-mini-show-player = Show player

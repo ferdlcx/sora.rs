@@ -614,3 +614,10 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } unduhan dan terus bertambah
 }
 settings-counting-downloads = Menghitung jumlah unduhan…
+
+settings-mini-lyrics-only = Lirik saja
+settings-mini-lyrics-only-desc = Sembunyikan kontrol pemutar dan sisakan lirik yang bergulir otomatis. Arahkan kursor untuk memunculkan kontrol lagi. Shift+L untuk beralih.
+settings-mini-opacity = Opasitas latar
+settings-mini-opacity-desc = Seberapa pekat mini player. Lebih rendah membuat desktop terlihat di balik lirik.
+settings-mini-hide-player = Sembunyikan pemutar
+settings-mini-show-player = Tampilkan pemutar

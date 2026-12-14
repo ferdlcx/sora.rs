@@ -383,6 +383,15 @@ pub fn pencil(ui: &Ui, center: Pos2, size: f32, color: Color32) {
 /// told apart from the equalizer's upright sliders.
 pub const SLIDERS_HORIZONTAL: &str = "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4";
 
+/// Lucide's panel-top-close (ISC): hides the mini player's controls to show floating lyrics only.
+pub const PANEL_TOP_CLOSE: &str = "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18M9 16l3-3 3 3";
+
+/// Lucide's panel-top-open (ISC): restores the mini player's controls from lyrics-only mode.
+pub const PANEL_TOP_OPEN: &str = "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18M15 14l-3 3-3-3";
+
+/// Lucide's droplet (ISC): adjusts mini-player and floating-lyrics background opacity.
+pub const DROPLET: &str = "M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z";
+
 /// Lucide's wifi-off (ISC): over a page that can't load while offline.
 pub const WIFI_OFF: &str = "M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20";
 

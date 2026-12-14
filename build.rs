@@ -17,11 +17,11 @@ fn main() {
         }
         winresource::WindowsResource::new()
             .set_icon("assets/icon/icon.ico")
-            .set("ProductName", "YT Music Hi-Res (Testing)")
-            .set("FileDescription", "YT Music Hi-Res Client (Testing Build)")
-            .set("CompanyName", "Ferdy Testing Build")
-            .set("InternalName", "ytm-hires")
-            .set("OriginalFilename", "ytm-hires.exe")
+            .set("ProductName", "sora.rs")
+            .set("FileDescription", "sora.rs Music Client")
+            .set("CompanyName", "ferdlcx")
+            .set("InternalName", "sora-rs")
+            .set("OriginalFilename", "sora-rs.exe")
             .set_manifest(MANIFEST)
             .compile()
             .expect("failed to embed Windows icon");

@@ -330,6 +330,7 @@ impl Cfg {
         };
         let colour = |c: &str| crate::preset::hex(c);
         let ink = own.ink;
+        let dark_ink = ink.is_some_and(|c| theme::luma(c) < 80.0);
         Self {
             font: theme::effective_font(&s.font),
             weight: own.weight.unwrap_or(s.weight),
@@ -338,7 +339,7 @@ impl Cfg {
             rem,
             active: ink.unwrap_or_else(|| theme::with_alpha(crate::preset::paint(&s.sung_color, accent), s.active_alpha)),
             ink,
-            dim_alpha: s.dim_alpha,
+            dim_alpha: if dark_ink { s.dim_alpha.max(0.52) } else { s.dim_alpha },
             glow: ink.unwrap_or_else(|| crate::preset::paint(&s.glow_color, accent)),
             glow_rem: s.glow_rem,
             scale: s.rest_scale,
@@ -371,7 +372,7 @@ impl Cfg {
             past_color: ink.or_else(|| colour(&s.past_color)),
             opacity_t: s.opacity_transition,
             blur_t: s.blur_transition,
-            scroll_opacity: s.scroll_opacity,
+            scroll_opacity: if dark_ink { s.scroll_opacity.max(0.88) } else { s.scroll_opacity },
             agent_colors: match ink {
                 Some(c) => vec![c; s.agent_colors.len()],
                 None => s.agent_colors.iter().map(|c| crate::preset::paint(c, accent)).collect(),
@@ -1508,10 +1509,21 @@ impl View {
             }
             let mut timed = b.words.iter().filter(|w| !w.line_synced && !w.bg).peekable();
             Some(if timed.peek().is_none() {
+                let dur = if b.dur > 0.05 {
+                    b.dur
+                } else {
+                    layout
+                        .blocks
+                        .get(i + 1)
+                        .filter(|n| n.line.is_some())
+                        .map_or(3.5, |n| (n.start - b.start).clamp(0.5, 10.0))
+                };
                 // At its end a line-synced line is on its last row, not one past it.
-                (b.height * ((time - b.start) / b.dur.max(0.001)).clamp(0.0, 1.0) as f32).min((b.height - line_h).max(0.0))
+                let inner_h = (b.height - cfg.padding * 2.0).max(line_h);
+                let y_in_text = (inner_h * ((time - b.start) / dur).clamp(0.0, 1.0) as f32).min((inner_h - line_h).max(0.0));
+                cfg.padding + y_in_text
             } else {
-                timed.filter(|w| w.start <= time).map(|w| w.pos.y).fold(0.0, f32::max)
+                timed.filter(|w| w.start <= time).map(|w| w.pos.y).fold(cfg.padding, f32::max)
             })
         };
         // A line taller than the view pages down with the singing.
@@ -1521,14 +1533,14 @@ impl View {
         };
         // The pill's one-row window moves on to a row once it is lit, not ahead of the
         // highlight, so the row still being sung isn't scrolled out of it.
-        let follow_y = |i: usize| row_y(i, t).unwrap_or(0.0);
-        // The pill follows the sung row so the active part stays in the middle of its
-        // one-line window; the bigger views keep the whole line centred.
+        let follow_y = |i: usize| row_y(i, t).unwrap_or(cfg.padding);
+        // Compact views with `follow` track the sung row so multi-row overflowing lines
+        // always scroll row by row; larger views keep the whole line centred.
         let follow_line = if f.own.follow { active.iter().copied().rev().find(|&i| layout.blocks[i].start <= scroll_time) } else { None };
         let page = if let Some(i) = follow_line {
-            Some((i, (follow_y(i) / line_h) as i32))
+            Some((i, ((follow_y(i) - cfg.padding).max(0.0) / line_h) as i32))
         } else {
-            active.last().and_then(|&i| sung_y(i).map(|y| (i, (y / line_h) as i32)))
+            active.last().and_then(|&i| sung_y(i).map(|y| (i, ((y - cfg.padding).max(0.0) / line_h) as i32)))
         };
         if page != self.page {
             self.page = page;
@@ -1635,7 +1647,7 @@ impl View {
         // taken above, and the lines stay put (centred credits past the end too).
         if wheel != 0.0 && !super::autoscroll::probing(ui.ctx()) {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
-            self.user_until = f.now + USER_SCROLL_RESUME;
+            self.user_until = f.now + if f.soft { 3.5 } else { USER_SCROLL_RESUME };
             self.scrolls.clear();
         }
         let user = f.now < self.user_until;
@@ -1751,9 +1763,11 @@ impl View {
             // Whole-line opacity and blur by state, as the themes' `.blyrics--active` rules.
             let on = sung_now;
             if on {
-                // The pill's one-line window shows the row being sung, not the whole
-                // block: a line that wraps scrolls through it row by row.
+                // Compact views with `follow` track the active row so wrapped lines advance smoothly.
                 active_h = if f.own.follow { b.height.min(line_h) } else { b.height };
+                if f.own.follow && b.height > cfg.padding * 2.0 + line_h * 1.1 {
+                    animating |= f.playing;
+                }
             }
             let (past_t, up_t) = if richsync { (&cfg.past, &cfg.upcoming) } else { (&cfg.past_lines, &cfg.upcoming_lines) };
             let is_past = match first_active {

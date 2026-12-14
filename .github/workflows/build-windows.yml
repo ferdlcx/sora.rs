@@ -1,6 +1,6 @@
-name: Build Windows EXE (ytm-hires)
+name: Build Windows EXE (sora.rs)
 
-# Automatically compiles ytm-hires.exe, ytm-hires-portable.zip, and ytm-hires-setup.exe
+# Automatically compiles sora-rs.exe, sora.rs-portable.zip, and sora.rs-setup.exe
 # on every push to main/master or via the "Run workflow" button in GitHub Actions.
 on:
   push:
@@ -16,19 +16,24 @@ concurrency:
 
 jobs:
   build-windows-x64:
-    name: Windows x64 (ytm-hires.exe)
+    name: Windows x64 (sora.rs)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-hires-x64
+          key: windows-sora-rs-x64
 
       - name: Run unit tests
         run: cargo test
+
+      - name: Run Clippy lint check
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Build release executable
         run: cargo build --release
@@ -44,17 +49,17 @@ jobs:
 
           $out = "installer\Output\portable"
           New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item "target\release\ytm-hires.exe", installer\portable.txt, README.md, LICENSE $out
-          & "$env:SystemRoot\System32\tar.exe" -a -c -f "installer\Output\ytm-hires-portable-$ver.zip" -C $out ytm-hires.exe portable.txt README.md LICENSE
+          Copy-Item "target\release\sora-rs.exe", installer\portable.txt, README.md, LICENSE $out
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f "installer\Output\sora.rs-portable-$ver.zip" -C $out sora-rs.exe portable.txt README.md LICENSE
           if ($LASTEXITCODE) { exit 1 }
-          Copy-Item "target\release\ytm-hires.exe" "installer\Output\ytm-hires.exe"
+          Copy-Item "target\release\sora-rs.exe" "installer\Output\sora-rs.exe"
 
       - name: Upload Windows EXE & Portable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: ytm-hires-windows-x64
+          name: sora.rs-windows-x64
           path: |
-            installer/Output/ytm-hires.exe
-            installer/Output/ytm-hires-portable-*.zip
-            installer/Output/ytm-hires-setup-*.exe
+            installer/Output/sora-rs.exe
+            installer/Output/sora.rs-portable-*.zip
+            installer/Output/sora.rs-setup-*.exe
           if-no-files-found: error

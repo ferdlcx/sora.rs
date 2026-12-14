@@ -633,7 +633,7 @@ fn window_title(song: Option<(&str, String)>) -> String {
     match song {
         Some((title, artist)) if !artist.is_empty() => format!("{title} – {artist}"),
         Some((title, _)) if !title.is_empty() => title.to_owned(),
-        _ => "YT Music Hi-Res".to_owned(),
+        _ => "sora.rs".to_owned(),
     }
 }
 
@@ -721,8 +721,8 @@ mod tests {
     fn window_title_is_the_song() {
         assert_eq!(window_title(Some(("Get Lucky", "Daft Punk".to_owned()))), "Get Lucky – Daft Punk");
         assert_eq!(window_title(Some(("Get Lucky", String::new()))), "Get Lucky");
-        assert_eq!(window_title(Some(("", String::new()))), "YT Music Hi-Res");
-        assert_eq!(window_title(None), "YT Music Hi-Res");
+        assert_eq!(window_title(Some(("", String::new()))), "sora.rs");
+        assert_eq!(window_title(None), "sora.rs");
     }
 
     #[test]

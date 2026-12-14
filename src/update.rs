@@ -466,7 +466,7 @@ pub fn apply_main() -> bool {
         }
         // Even after a failure: the installer rolls back, so the old version is still there.
         // After this helper exits, so the next launch can delete it.
-        let exe = Path::new(dir).join("ytm-hires.exe");
+        let exe = Path::new(dir).join("sora-rs.exe");
         if relaunch == "1" && exe.exists() {
             start_after_exit(&exe);
         }
@@ -1004,7 +1004,7 @@ fn unzip_exe(zip: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     }
     let status = cmd.status()?;
     #[cfg(windows)]
-    let exe = dir.join("ytm-hires.exe");
+    let exe = dir.join("sora-rs.exe");
     // Everything is in one top-level folder: the binary, or on macOS the app bundle.
     #[cfg(not(windows))]
     let exe = std::fs::read_dir(dir)?

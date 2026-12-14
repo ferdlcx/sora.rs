@@ -1,11 +1,11 @@
 [package]
-name = "ytm-hires"
-version = "0.4.1"
-authors = ["Ferdy Testing Build (fork of grapedjuice/ytm-rs)"]
+name = "sora-rs"
+version = "0.5.0"
+authors = ["ferdlcx"]
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/grapedjuice/ytm-rs"
-description = "Native YouTube Music client with Lossless/Hi-Res FLAC & PiP Lyrics (Testing Build)"
+repository = "https://github.com/ferdlcx/sora.rs"
+description = "sora.rs: native music client with lossless FLAC streaming and floating lyrics"
 
 [dependencies]
 anyhow = "1.0.104"

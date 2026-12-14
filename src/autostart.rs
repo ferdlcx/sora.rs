@@ -90,7 +90,7 @@ mod imp {
     use windows::core::{HSTRING, PCWSTR};
 
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    const NAME: &str = "ytm-hires";
+    const NAME: &str = "sora.rs";
 
     pub fn set(on: bool, exe: &Path) -> anyhow::Result<()> {
         let (key, name) = (HSTRING::from(KEY), HSTRING::from(NAME));
@@ -118,7 +118,7 @@ mod imp {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        super::write_or_remove(&config.join("autostart").join("ytm-hires.desktop"), on.then(|| super::desktop_entry(exe)))
+        super::write_or_remove(&config.join("autostart").join("sora-rs.desktop"), on.then(|| super::desktop_entry(exe)))
     }
 }
 

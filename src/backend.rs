@@ -2277,6 +2277,7 @@ impl Backend {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn start_playback(&self, listed: &str, song_of: Option<&Track>, carried: Option<Track>, meta: Option<&Track>, generation: u64, at: std::time::Duration, report: bool) -> anyhow::Result<()> {
         let t0 = std::time::Instant::now();
         // A music video plays as its song when one is found in time (or goes on as the

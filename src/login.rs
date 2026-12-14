@@ -180,7 +180,7 @@ fn diagnostic(line: &str) -> Option<String> {
         "appsink", "appsrc", "playbin", "playbin3", "decodebin", "decodebin3", "uridecodebin", "uridecodebin3",
         "audioconvert", "audioresample", "volume", "videoconvert", "videoscale",
     ];
-    const PROCESSES: &[&str] = &["WebKitWebProcess", "WebKitNetworkProcess", "WebKitGPUProcess", "ytm-rs", "ytm-hires"];
+    const PROCESSES: &[&str] = &["WebKitWebProcess", "WebKitNetworkProcess", "WebKitGPUProcess", "ytm-rs", "sora-rs"];
     const DOMAINS: &[&str] = &["GLib", "GLib-GObject", "GLib-GIO", "GLib-Net", "Gtk", "Gdk", "GStreamer", "WebKit", "libsoup", "Pango", "Atk", "dconf"];
     if let Some((_, rest)) = line.split_once("GStreamer element ") {
         let element = rest.split_once(" not found")?.0;

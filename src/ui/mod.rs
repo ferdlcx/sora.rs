@@ -1334,7 +1334,7 @@ impl App {
             disable_rtss,
             app_icon,
             tray: None,
-            window_title: "YT Music Hi-Res".to_owned(),
+            window_title: "sora.rs".to_owned(),
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             notifier: None,
             notified: None,
@@ -2098,10 +2098,10 @@ fn focus_mini_request(
 impl eframe::App for App {
     /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
+        if self.mini.pill_showing() || self.mini.strip_see_through() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
             return [0.0; 4];
         }
-        // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
+        // Opaque: a see-through window (made for the mini player) mustn't show the desktop here.
         let [r, g, b, _] = Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32();
         [r, g, b, 1.0]
     }
@@ -2444,13 +2444,20 @@ impl eframe::App for App {
             return;
         }
         if layout != mini::Layout::Full {
-            shell::background(self, ui, screen, now);
+            let see_through = self.mini.strip_see_through();
+            if !see_through {
+                shell::background(self, ui, screen, now);
+            } else {
+                shell::background_clock(self, now);
+            }
             if layout == mini::Layout::Mini {
                 mini::strip(self, ui, now);
                 titlebar::resize_sides(&ctx);
                 // "Sign in to like songs" and such: shown here too, not timed out unseen.
                 shell::toast(self, &ctx, now);
-                self.mini.fade_in(&ctx, now, shell::base_color(self));
+                if !see_through {
+                    self.mini.fade_in(&ctx, now, shell::base_color(self));
+                }
             }
             dev_screenshot(&ctx, now);
             // The mini player's middle clicks too.
@@ -3214,8 +3221,8 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
 /// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    // Custom testing build (`ytm-hires`): never auto-replace from upstream `grapedjuice/ytm-rs`
-    // releases unless a custom `YTM_UPDATE_FEED` URL is explicitly configured.
+    // sora.rs build: never auto-replace from upstream `grapedjuice/ytm-rs` releases
+    // unless a custom `YTM_UPDATE_FEED` URL is explicitly configured.
     *UPDATABLE.get_or_init(|| {
         std::env::var_os("YTM_UPDATE_FEED").is_some()
             && (crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())

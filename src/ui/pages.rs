@@ -2992,7 +2992,7 @@ fn settings_hires(app: &mut App, ui: &mut Ui) {
                     app.hires_endpoint.clone()
                 };
                 let desc = match &status_note {
-                    Some(s) => format!("{shown_dir} — {s}"),
+                    Some(s) => format!("{shown_dir}: {s}"),
                     None => shown_dir,
                 };
                 setting_row(ui, tr!("settings-hires-folder"), Some(&desc), |ui| {
@@ -3979,6 +3979,19 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-mini-lyrics-only"), Some(tr!("settings-mini-lyrics-only-desc")), |ui| {
+            let mut only = app.mini.lyrics_only_on();
+            if toggle(ui, &mut only, tr!("settings-mini-lyrics-only")).changed() {
+                app.mini.set_lyrics_only(ui.ctx(), only);
+            }
+        });
+        if opengl {
+            divider(ui);
+            setting_row_wide(ui, tr!("settings-mini-opacity"), Some(tr!("settings-mini-opacity-desc")), SLIDER_W, |ui| {
+                step_slider_home(ui, &mut app.mini.strip_opacity, (0.0, 100.0, 5.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-opacity"));
+            });
+        }
+        divider(ui);
         setting_row(ui, tr!("settings-auto-mini-player"), Some(tr!("settings-auto-mini-player-desc")), |ui| {
             toggle(ui, &mut app.auto_mini_on_focus_loss, tr!("settings-auto-mini-player"));
         });
@@ -4337,7 +4350,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         // The row only senses hover, so it's no extra Tab stop: the pill is the one for
         // the keyboard and screen readers.
         let (mut copy, mut on_pill) = (false, false);
-        let row = setting_row_response(ui, &format!("ytm-hires {version} (Testing)"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
+        let row = setting_row_response(ui, &format!("sora.rs {version}"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
             let p = pill(ui, tr!("settings-copy"), Some(icon::COPY), false);
             (copy, on_pill) = (p.clicked(), p.contains_pointer());
         });
@@ -4392,7 +4405,7 @@ fn settings_sign_off(app: &mut App, ui: &mut Ui) {
     ui.add_space(40.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
     icon_at(ui, crate::appicon::get(app.app_icon), Rect::from_center_size(pos2(rect.center().x, rect.top() + 22.0), vec2(44.0, 44.0)));
-    ui.painter().text(pos2(rect.center().x, rect.top() + 58.0), Align2::CENTER_CENTER, "ytm-hires (Testing)", theme::bold(17.0), theme::text());
+    ui.painter().text(pos2(rect.center().x, rect.top() + 58.0), Align2::CENTER_CENTER, "sora.rs", theme::bold(17.0), theme::text());
     ui.painter().text(pos2(rect.center().x, rect.top() + 82.0), Align2::CENTER_CENTER, text, theme::regular(13.0), theme::text_dim());
 }
 

@@ -696,7 +696,8 @@ impl App {
                     || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight)),
                 ctrl(egui::Key::ArrowRight) || shift(egui::Key::N),
                 ctrl(egui::Key::ArrowLeft) || shift(egui::Key::P),
-                k(egui::Key::L),
+                k(egui::Key::L) && !i.modifiers.shift,
+                shift(egui::Key::L),
                 k(egui::Key::Q),
                 k(egui::Key::Plus),
                 k(egui::Key::F) || k(egui::Key::F11),
@@ -716,7 +717,7 @@ impl App {
                 !editing && i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
             )
         });
-        let (space, back, fwd, next, prev, lyr, queue, like, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
+        let (space, back, fwd, next, prev, lyr, lyr_only, queue, like, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
         // palette is in front of the player.
@@ -748,6 +749,9 @@ impl App {
         }
         if lyr && self.mini.showing() {
             self.mini.set_lyrics(ctx, !self.mini.lyrics_on());
+        }
+        if lyr_only && self.mini.showing() {
+            self.mini.set_lyrics_only(ctx, !self.mini.lyrics_only_on());
         }
         // The mini player has no pages or now playing to go to, nor does a window on
         // its way back until it's there.
