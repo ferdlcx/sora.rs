@@ -44,7 +44,7 @@ jobs:
         run: |
           set -o pipefail
           if ! cargo clippy --all-targets -- -D warnings 2>&1 | tee clippy.log; then
-            msg=$(grep -E '^(error|warning)|-->' clippy.log | head -n 30 | tr '\r\n' '  ' | sed 's/%/%25/g')
+            msg=$(grep -E '(error|warning)(\[|:)|-->' clippy.log | head -n 30 | tr '\r\n' '  ' | sed 's/%/%25/g')
             echo "::error title=cargo clippy failed::${msg:-$(tail -n 20 clippy.log | tr '\r\n' '  ' | sed 's/%/%25/g')}"
             exit 1
           fi
