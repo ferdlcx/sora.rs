@@ -455,7 +455,7 @@ pub fn loader(ui: &mut Ui) {
     let phase = t * 0.8;
     let (a, b) = (SHAPES[phase as usize % 4], SHAPES[(phase as usize + 1) % 4]);
     let k = theme::ease_in_out(phase.fract());
-    let color = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let color = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let pts: Vec<Pos2> = (0..64).map(|i| {
         let ang = i as f32 / 64.0 * std::f32::consts::TAU;
         let wave = |n: f32| (ang * n + t).cos() * 0.14;
@@ -472,7 +472,7 @@ pub fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, radius: f32) {
     if !resp.has_focus() {
         return;
     }
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let c = crate::preset::paint(&f.color, accent);
     let outer = rect.expand(f.px + f.inner_px);
     ui.painter().rect_stroke(outer, radius + f.px + f.inner_px, egui::Stroke::new(f.px, c), egui::StrokeKind::Inside);
@@ -584,7 +584,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let (fill, fg) = if primary && c.accent_primary {
         (theme::lerp_color(accent, Color32::WHITE, 0.12 * h), theme::on_fill(accent))
     } else if primary {
@@ -653,7 +653,7 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let look = crate::preset::active();
     let style = look.app.chip;
     let radius = look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0));
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let (on_fill, on_fg) = match style {
         ChipStyle::Accent => (accent, theme::on_fill(accent)),
         ChipStyle::Tonal => (theme::glass(0.2), accent),
@@ -996,7 +996,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
         let label = if playing { crate::tr!("player-pause-item", title = c.title.as_str()) } else { crate::tr!("player-play-item", title = c.title.as_str()) };
         let p = named(p, &label).on_hover_cursor(egui::CursorIcon::PointingHand);
         let ph = theme::anim_bool(ui.ctx(), p.id.with("h"), p.hovered(), 0.12);
-        let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+        let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
         let rest_a = egui::lerp(cl.play_alpha..=cl.play_hover_alpha.unwrap_or(cl.play_alpha), ph) * h;
         let back = crate::preset::hex(&cl.play_color).map_or(theme::shade(rest_a), |c| theme::with_alpha(c, rest_a));
         let back = if cl.play_hover_accent { theme::lerp_color(back, accent, ph) } else { back };
@@ -1059,7 +1059,7 @@ pub const DOWNLOAD_MARK_W: f32 = 18.0;
 /// whose middle is `y`: an arrow down in a filled circle, as other music apps show it.
 /// `alpha` fades it with the line it's on.
 pub fn download_mark(ui: &Ui, x: f32, y: f32, alpha: f32) {
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let c = pos2(x + 6.5, y);
     ui.painter().circle_filled(c, 6.5, theme::with_alpha(accent, alpha));
     // Dark or white, whichever reads better on the accent.
@@ -1168,7 +1168,7 @@ pub fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Respon
     if response.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
         ui.painter().rect_filled(rect, theme::corner(7.0), theme::glass(0.16));
     }
-    let lit = if crate::preset::active().app.card_look.menu_hover_accent { ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED) } else { theme::text() };
+    let lit = if crate::preset::active().app.card_look.menu_hover_accent { ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT) } else { theme::text() };
     let color = if response.hovered() { lit } else { theme::text_dim() };
     if crate::preset::active().app.row_look.menu_dots_across {
         for dx in [-5.5, 0.0, 5.5] {
@@ -2097,7 +2097,7 @@ fn checkbox(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hover: bool, press: bool) 
     let t = theme::anim_bool_linear(ctx, id.with("on"), on, 0.3);
     let h = theme::anim_bool(ctx, id.with("h"), hover, 0.12);
     let p = theme::anim_bool(ctx, id.with("p"), press, 0.08);
-    let accent = ctx.data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ctx.data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     // The fill comes first and the tick draws in after it; going off, the other way round.
     let fill = theme::ease_out(t / 0.6);
     let tick = theme::ease_out((t - 0.3) / 0.7);

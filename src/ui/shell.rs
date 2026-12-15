@@ -544,17 +544,22 @@ fn logo_in_bar(tb: &crate::preset::TopBarLook, rail: bool, row_w: f32) -> bool {
 
 /// The theme's name for the app, its last word perhaps in a second colour.
 fn logo_name(ui: &mut Ui, logo: &crate::preset::TopBarLook, accent: Color32) -> Rect {
+    let text = if logo.logo_text.is_empty() { "sora.rs" } else { logo.logo_text.as_str() };
     let c = if logo.logo_color.is_empty() { theme::text() } else { crate::preset::paint(&logo.logo_color, accent) };
     ui.spacing_mut().item_spacing.x = 0.0;
-    match logo.logo_text.rsplit_once(' ').filter(|_| !logo.logo_color2.is_empty()) {
-        Some((first, last)) => {
-            let r1 = ui.label(egui::RichText::new(format!("{first} ")).font(theme::bold(17.0)).color(c)).rect;
-            // The second colour is for dark pages.
-            let last_color = if theme::light() { theme::text() } else { crate::preset::paint(&logo.logo_color2, accent) };
-            let r2 = ui.label(egui::RichText::new(last).font(theme::bold(17.0)).color(last_color)).rect;
-            r1.union(r2)
-        }
-        None => ui.label(egui::RichText::new(&logo.logo_text).font(theme::bold(17.0)).color(c)).rect,
+    if let Some((first, last)) = text.rsplit_once(' ').filter(|_| !logo.logo_color2.is_empty()) {
+        let r1 = ui.label(egui::RichText::new(format!("{first} ")).font(theme::bold(17.0)).color(c)).rect;
+        // The second colour is for dark pages.
+        let last_color = if theme::light() { theme::text() } else { crate::preset::paint(&logo.logo_color2, accent) };
+        let r2 = ui.label(egui::RichText::new(last).font(theme::bold(17.0)).color(last_color)).rect;
+        r1.union(r2)
+    } else if let Some(stem) = text.strip_suffix(".rs").filter(|s| !s.is_empty()) {
+        let r1 = ui.label(egui::RichText::new(stem).font(theme::bold(19.5)).color(c)).rect;
+        let dot_rs = if theme::light() { theme::deepen(accent, theme::bg(), 4.5) } else { accent };
+        let r2 = ui.label(egui::RichText::new(".rs").font(theme::semibold(19.5)).color(dot_rs)).rect;
+        r1.union(r2)
+    } else {
+        ui.label(egui::RichText::new(text).font(theme::bold(17.5)).color(c)).rect
     }
 }
 
@@ -588,33 +593,23 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let ui = &mut head;
         ui.spacing_mut().item_spacing.x = 0.0;
         if cfg!(target_os = "macos") {
-            ui.add_space(icon_x - 16.0);
+            ui.add_space(icon_x - 8.0);
+            ui.multiply_opacity(a);
         } else {
             ui.add_space(4.0 + shift);
             let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
             sidebar_button(app, ui, r, resp);
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             ui.multiply_opacity(a);
         }
-        let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-        ui.painter().circle_filled(r.center(), 16.0, theme::RED);
-        ui.painter().circle_stroke(r.center(), 9.5, egui::Stroke::new(1.6, Color32::WHITE));
-        widgets::play_triangle(ui, r.center() + vec2(0.5, 0.0), 4.6, Color32::WHITE);
-        if cfg!(target_os = "macos") {
-            ui.multiply_opacity(a);
-        }
-        ui.add_space(8.0);
         let logo = app.look().app.top_bar.clone();
-        let text_r = if logo.logo_text.is_empty() {
-            ui.label(egui::RichText::new("Music").font(theme::bold(22.0)).color(theme::text())).rect
-        } else {
-            logo_name(ui, &logo, app.accent_color())
-        };
-        let clickable = !collapsed || cfg!(target_os = "macos");
-        let target = if collapsed { r } else { r.union(text_r) };
-        let resp = ui.interact(target, ui.scope_id().with("logo-home"), if clickable { Sense::click() } else { Sense::hover() });
+        let text_r = logo_name(ui, &logo, app.accent_color());
+        let clickable = !collapsed && a > 0.5;
+        let hit = text_r.expand2(vec2(4.0, 2.0));
+        let resp = ui.interact(hit, ui.scope_id().with("logo-home"), if clickable { Sense::click() } else { Sense::hover() });
         let resp = named(resp, crate::tr!("settings-home"));
         let resp = if clickable { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+        widgets::focus_ring(ui, &resp, hit, 6.0);
         if resp.clicked() {
             app.actions.push(Action::Go(Page::Home));
         }
@@ -910,8 +905,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 resp = resp.on_hover_text(if available { crate::tr!("window-release-available", version = v.as_str()) } else { crate::tr!("window-update-to", version = v.as_str()) });
             }
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-            ui.painter().rect_filled(rect, theme::corner(12.0), theme::with_alpha(look.accent, 0.22 + 0.12 * h));
-            icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::SPARKLES, 18.0, theme::text());
+            ui.painter().rect_filled(rect, theme::corner(10.0), theme::with_alpha(look.accent, 0.18 + 0.10 * h));
+            icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::DOWNLOAD, 18.0, theme::text());
             if a > 0.0 {
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("sora.rs {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
@@ -2285,13 +2280,18 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let mut ax = x;
         if let Some((short, ref tip)) = flac_badge {
             let font = theme::bold(9.5);
-            let gold = if theme::light() { Color32::from_rgb(165, 110, 0) } else { Color32::from_rgb(245, 197, 66) };
-            let g = ui.painter().layout_no_wrap(short.to_owned(), font, gold);
+            let badge_c = if theme::light() {
+                theme::deepen(app.accent_color(), theme::bg(), 4.5)
+            } else {
+                let a = app.accent_color();
+                if theme::luma(a) < 130.0 { Color32::from_rgb(125, 226, 209) } else { a }
+            };
+            let g = ui.painter().layout_no_wrap(short.to_owned(), font, badge_c);
             let pill_r = Rect::from_min_size(pos2(ax, cy + 2.5), vec2(g.size().x + 8.0, (chrome.bar_byline_px + 2.0).max(14.0)));
             if pill_r.right() <= x + w {
-                ui.painter().rect_filled(pill_r, 3.5, theme::with_alpha(gold, 0.16));
-                ui.painter().rect_stroke(pill_r, 3.5, egui::Stroke::new(0.8, theme::with_alpha(gold, 0.45)), egui::StrokeKind::Inside);
-                ui.painter().galley(pos2(pill_r.left() + 4.0, pill_r.center().y - g.size().y / 2.0), g, gold);
+                ui.painter().rect_filled(pill_r, 3.5, theme::with_alpha(badge_c, 0.15));
+                ui.painter().rect_stroke(pill_r, 3.5, egui::Stroke::new(0.8, theme::with_alpha(badge_c, 0.42)), egui::StrokeKind::Inside);
+                ui.painter().galley(pos2(pill_r.left() + 4.0, pill_r.center().y - g.size().y / 2.0), g, badge_c);
                 ui.interact(pill_r, ui.scope_id().with("flac-badge"), Sense::hover()).on_hover_text(tip);
                 ax = pill_r.right() + 6.0;
             }
@@ -2506,27 +2506,30 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let scale = play_size * if presp.is_pointer_button_down_on() { 0.92 } else { 1.0 + (controls.play_hover_scale - 1.0) * ph };
     use crate::preset::PlayButton;
     let kind = if app.look().app.accent_controls || app.accent_controls { PlayButton::Accent } else { app.look().chrome.play_button };
+    let play_box = Rect::from_center_size(center, Vec2::splat(44.0 * scale));
+    let play_r = (chrome.radius * 1.2).clamp(10.0, 22.0) * scale;
     let glyph = match kind {
         PlayButton::Disc => {
             let rest = if theme::light() { theme::text() } else { Color32::WHITE };
-            ui.painter().circle_filled(center, 23.0 * scale, rest);
+            ui.painter().rect_filled(play_box, play_r, rest);
             theme::on_text()
         }
         PlayButton::Bare => {
-            ui.painter().circle_filled(center, 23.0 * scale, theme::glass(0.1 * ph));
+            ui.painter().rect_filled(play_box, play_r, theme::glass(0.1 * ph));
             theme::text()
         }
         PlayButton::Ghost => {
-            ui.painter().circle_filled(center, 23.0 * scale, theme::glass(0.1 + 0.05 * ph));
-            ui.painter().circle_stroke(center, 23.0 * scale, egui::Stroke::new(1.0, theme::glass(0.2)));
+            ui.painter().rect_filled(play_box, play_r, theme::glass(0.1 + 0.05 * ph));
+            ui.painter().rect_stroke(play_box, play_r, egui::Stroke::new(1.0, theme::glass(0.2)), egui::StrokeKind::Inside);
             theme::text()
         }
         PlayButton::Accent => {
             let a = app.accent_color();
-            ui.painter().circle_filled(center, 23.0 * scale, a);
+            ui.painter().rect_filled(play_box, play_r, a);
             theme::on_fill(a)
         }
     };
+    widgets::focus_ring(ui, &presp, pr, play_r);
     let morph = theme::anim_bool(ui.ctx(), "play-morph", playing || app.buffering, 0.18);
     if app.buffering {
         let a = now as f32 * 6.0;

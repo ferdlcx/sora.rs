@@ -30,10 +30,28 @@ jobs:
           key: windows-sora-rs-x64
 
       - name: Run unit tests
-        run: cargo test
+        run: |
+          $ErrorActionPreference = "Continue"
+          $out = & cargo test 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host "$_" }
+          if ($code -ne 0) {
+            $summary = ($out | ForEach-Object { "$_" } | Select-String -Pattern '^(error|thread .* panicked|failures:|test .* FAILED|  left:| right:)' | Select-Object -First 16) -join ' || '
+            Write-Host "::error title=cargo test failed::$summary"
+            exit $code
+          }
 
       - name: Run Clippy lint check
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          $ErrorActionPreference = "Continue"
+          $out = & cargo clippy --all-targets -- -D warnings 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host "$_" }
+          if ($code -ne 0) {
+            $summary = ($out | ForEach-Object { "$_" } | Select-String -Pattern '^(error|warning|\s*-->)' | Select-Object -First 20) -join ' || '
+            Write-Host "::error title=cargo clippy failed::$summary"
+            exit $code
+          }
 
       - name: Build release executable
         run: cargo build --release

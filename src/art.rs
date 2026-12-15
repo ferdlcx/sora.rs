@@ -362,13 +362,13 @@ pub fn idle() -> Art {
     for y in 0..n {
         for x in 0..n {
             let (fx, fy) = (x as f32 / n as f32, y as f32 / n as f32);
-            let r = 40.0 + 70.0 * (1.0 - fy) * fx;
-            let g = 18.0 + 10.0 * fy;
-            let b = 46.0 + 60.0 * fy * (1.0 - fx);
+            let r = 15.0 + 14.0 * (1.0 - fy) * fx;
+            let g = 22.0 + 26.0 * (1.0 - fy * 0.5);
+            let b = 32.0 + 34.0 * fy * (1.0 - fx * 0.4);
             rgba.extend_from_slice(&[r as u8, g as u8, b as u8, 255]);
         }
     }
-    Art { rgba, accent: crate::theme::RED, brightness: 0.0 }
+    Art { rgba, accent: crate::theme::ACCENT, brightness: 0.0 }
 }
 
 /// Below this, a background behind white text is left as the theme has it.

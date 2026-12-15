@@ -1475,8 +1475,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         if let Some((bits, rate)) = app.audio.status.flac_spec() {
             let (short, detail) = crate::hires::badge_text(bits, rate);
             let label = format!("{short} \u{00b7} {}", detail.strip_prefix("FLAC \u{00b7} ").unwrap_or(&detail));
-            let gold = Color32::from_rgb(245, 197, 66);
-            let g = ui.painter().layout_no_wrap(label, theme::bold(10.5), gold);
+            let a = app.accent_color();
+            let badge_c = if theme::luma(a) < 140.0 { Color32::from_rgb(125, 226, 209) } else { a };
+            let g = ui.painter().layout_no_wrap(label, theme::bold(10.5), badge_c);
             let bw = g.size().x + 12.0;
             let bx = match np.title_align {
                 crate::preset::Align::Left => art.left() + pad,
@@ -1486,9 +1487,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             let by = title_y + title_px * 1.4 + artist_px * 1.45;
             if by + 18.0 <= col.bottom() {
                 let pill_r = Rect::from_min_size(pos2(bx, by), vec2(bw, 18.0));
-                ui.painter().rect_filled(pill_r, 4.5, theme::with_alpha(gold, 0.16));
-                ui.painter().rect_stroke(pill_r, 4.5, egui::Stroke::new(0.9, theme::with_alpha(gold, 0.45)), egui::StrokeKind::Inside);
-                ui.painter().galley(pos2(pill_r.left() + 6.0, pill_r.center().y - g.size().y / 2.0), g, gold);
+                ui.painter().rect_filled(pill_r, 4.0, theme::with_alpha(badge_c, 0.16));
+                ui.painter().rect_stroke(pill_r, 4.0, egui::Stroke::new(0.9, theme::with_alpha(badge_c, 0.45)), egui::StrokeKind::Inside);
+                ui.painter().galley(pos2(pill_r.left() + 6.0, pill_r.center().y - g.size().y / 2.0), g, badge_c);
                 ui.interact(pill_r, ui.scope_id().with("np-flac-badge"), Sense::hover()).on_hover_text(&detail);
             }
         }
@@ -2641,7 +2642,7 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(32.0, 18.0));
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
     let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
     // On a pale accent a white knob would vanish into its track (as in Settings' toggles).

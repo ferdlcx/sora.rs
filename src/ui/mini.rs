@@ -1498,7 +1498,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let r = ctx.content_rect();
     let see_through = app.mini.strip_see_through();
     let lyrics_only = app.mini.lyrics_only_on();
-    let corner_r = if see_through {
+    let corner_r = if see_through && titlebar::custom() {
         let cr = if lyrics_only { 14.0 } else { 12.0 };
         app.mini.shape_to(&ctx, r, cr);
         cr

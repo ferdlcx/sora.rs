@@ -1382,7 +1382,7 @@ impl App {
             art_uncovered: false,
             art_changed: -10.0,
             art_brightness: 0.0,
-            accent: theme::RED,
+            accent: theme::ACCENT,
             // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
             // The old "Classic theme" switch is the Classic theme now.
             theme_id: std::env::var("YTM_THEME").ok().or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),

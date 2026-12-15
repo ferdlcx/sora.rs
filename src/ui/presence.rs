@@ -194,7 +194,7 @@ fn link_toggle(ui: &mut Ui, on: &mut bool, name: &str, enabled: bool) {
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value && enabled, 0.16);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.12);
     // On, it's the accent, like the switches.
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let fade = if enabled { 1.0 } else { 0.45 };
     let off = theme::glass(0.06 + 0.06 * h);
     ui.painter().circle_filled(rect.center(), 17.0, theme::with_alpha(theme::lerp_color(off, accent, t), fade));
@@ -413,7 +413,7 @@ fn member_row(ui: &mut Ui, c: &Card, name: &str, avatar: Option<&str>, width: f3
     let (rect, _) = ui.allocate_exact_size(vec2(width, 52.0), Sense::hover());
     ui.painter().rect_filled(rect, 8.0, theme::glass(0.07));
     let pic = Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), Vec2::splat(34.0));
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     ui.painter().circle_filled(pic.center(), 17.0, accent);
     if let Some(url) = avatar {
         widgets::paint_remote(ui, url, pic, 17.0, full_uv(), Color32::WHITE);

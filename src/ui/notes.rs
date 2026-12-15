@@ -287,7 +287,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 24, bottom: 18 }).show(ui, |ui| {
             ui.horizontal(|ui| {
-                widgets::icon_at(ui, ui.cursor().min + vec2(8.0, 8.0), icon::SPARKLES, 15.0, accent);
+                widgets::icon_at(ui, ui.cursor().min + vec2(8.0, 8.0), icon::DOWNLOAD, 15.0, accent);
                 ui.add_space(22.0);
                 let label = if available.is_some() { crate::tr!("window-update-available") } else if ready { crate::tr!("window-update-ready") } else { crate::tr!("settings-whats-new") };
                 let mut j = LayoutJob::default();

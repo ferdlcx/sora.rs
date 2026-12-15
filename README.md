@@ -1,26 +1,13 @@
 <div align="center">
-  <img src="assets/icon/icon.png" alt="ytm-rs app icon" width="96">
-  <h1>ytm-rs</h1>
-  <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
+  <img src="assets/icon/icon.png" alt="sora.rs app icon" width="96">
+  <h1>sora.rs</h1>
+  <p><strong>Native desktop music player with YouTube Music catalog, Lossless / Hi-Res FLAC playback, and transparent floating lyrics.</strong></p>
+  <p>Built in Rust with egui and rodio (forked from <a href="https://github.com/grapedjuice/ytm-rs">ytm-rs</a>). No Electron, no embedded browser, editorial slate &amp; paper UI, and auto-scrolling floating lyrics overlay.</p>
 
   <p>
-    <a href="https://github.com/grapedjuice/ytm-rs/releases/latest"><img src="https://img.shields.io/github/v/release/grapedjuice/ytm-rs?style=flat-square&color=ff4e45" alt="Latest release"></a>
-    <a href="https://github.com/grapedjuice/ytm-rs/releases"><img src="https://img.shields.io/github/downloads/grapedjuice/ytm-rs/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/grapedjuice/ytm-rs?style=flat-square&color=333" alt="License: GPL-3.0"></a>
-    <a href="https://ko-fi.com/grapedjuice"><img src="https://img.shields.io/badge/Ko--fi-support-ff4e45?style=flat-square&logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
-    <a href="https://discord.gg/wj9ycNgHV6"><img src="https://img.shields.io/badge/Discord-join-5865f2?style=flat-square&logo=discord&logoColor=white" alt="Join the Discord"></a>
-  </p>
-
-  <p>
-    <a href="https://grapedjuice.github.io/ytm-rs/">Website</a> ·
-    <a href="https://github.com/grapedjuice/ytm-rs/releases/latest">Download</a> ·
-    <a href="#features">Features</a> ·
-    <a href="#installation">Installation</a> ·
-    <a href="#building-from-source">Build from source</a> ·
-    <a href="https://github.com/grapedjuice/ytm-rs/discussions">Discussions</a> ·
-    <a href="https://discord.gg/wj9ycNgHV6">Discord</a>
+    <a href="https://github.com/ferdlcx/sora.rs/actions"><img src="https://img.shields.io/github/actions/workflow/status/ferdlcx/sora.rs/build-windows.yml?style=flat-square&label=Windows%20x64%20build" alt="Windows x64 Build"></a>
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-161b23?style=flat-square" alt="Platforms">
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/ferdlcx/sora.rs?style=flat-square&color=161b23" alt="License: GPL-3.0"></a>
   </p>
 </div>
 

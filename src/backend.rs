@@ -29,6 +29,7 @@ pub struct UnlikeVersions {
     pub keep: HashSet<String>,
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum Req {
     /// Home feed, optionally filtered by a mood chip's params.
     Home(Option<String>),

@@ -1,27 +1,118 @@
 {
   "id": "ytm-rs",
-  "name": "ytm-rs",
-  "creators": ["ytm-rs"],
-  "blurb": "The app's own look: animated album-art background, left-aligned karaoke lyrics.",
+  "name": "sora.rs",
+  "creators": ["ferdlcx"],
+  "blurb": "Clean editorial dark slate and warm paper surfaces, horizon teal accent, structured corners and synced karaoke lyrics.",
   "source": "ytm-rs",
-  "accent": "cover",
-  "background": { "mode": "kawarp", "solid": "#0c0a0e", "np_dim": 0.85, "scrim": 0.3 },
-  "lyrics": {
-    "rem": 16,
-    "opacity_transition": { "secs": 0.195 },
-    "blur_transition": { "secs": 0.35 }
+  "accent": "#4fd1c5",
+  "background": {
+    "mode": "kawarp",
+    "solid": "#0f1319",
+    "solid_light": "#f4f3ef",
+    "intensity": 0.65,
+    "speed": 0.65,
+    "np_dim": 0.62,
+    "scrim": 0.38
   },
-  "cover": { "radius": 12, "shadow": 0.55, "shadow_blur": 60 },
-  "now_playing": { "title_align": "left", "title_px": 28, "artist_px": 17 },
-  "chrome": { "bar_height": 86, "bar_radius": 18, "bar_margin": [14, 14] },
+  "lyrics": {
+    "font": "figtree",
+    "rem": 15.5,
+    "line_height": 1.36,
+    "opacity_transition": { "secs": 0.195 },
+    "blur_transition": { "secs": 0.32 },
+    "marker_px": [3.0, 26.0, 0.9, 14.0],
+    "marker_colors": ["accent"]
+  },
+  "cover": {
+    "radius": 8,
+    "shadow": 0.42,
+    "shadow_blur": 44,
+    "outline": [1.0, 0.10]
+  },
+  "now_playing": {
+    "title_align": "left",
+    "title_px": 26,
+    "artist_px": 16
+  },
+  "chrome": {
+    "radius": 10,
+    "player_bar": "docked",
+    "bar_height": 78,
+    "bar_color": "#141922",
+    "bar_edge_top": true,
+    "bar_border_alpha": 0.12,
+    "progress_at": "top",
+    "progress_px": 3,
+    "progress_color": "accent",
+    "play_button": "accent",
+    "thumb_px": 48,
+    "thumb_radius": 6,
+    "bar_title_px": 14.5,
+    "bar_byline_px": 12.5
+  },
   "app": {
-    "page_bg": "same",
-    "sidebar": "glass",
-    "bar_alpha": 0.55,
-    "card_radius": 8,
-    "thumb_radius": 5,
-    "panel_radius": 14,
-    "search_radius": 21,
-    "text_dim": "#b2acba"
+    "font": "dmsans",
+    "page_bg": "solid",
+    "sidebar": "solid",
+    "sidebar_alpha": 0.35,
+    "sidebar_border": 0.09,
+    "bar_alpha": 0.96,
+    "bar_border": true,
+    "nav": "bar",
+    "nav_item": {
+      "radius": 7,
+      "height": 40,
+      "side_margin": 8,
+      "bar_px": 18,
+      "selected_fill": "#4fd1c5",
+      "selected": 0.10,
+      "hover": 0.06,
+      "playlists_plus": true
+    },
+    "chip": "tonal",
+    "chip_radius": 7,
+    "card_radius": 6,
+    "card_stroke": 0.08,
+    "thumb_radius": 4,
+    "panel_radius": 10,
+    "menu_radius": 10,
+    "menu_border": 0.10,
+    "menu_color": "#181e27",
+    "text_color": "#eef2f6",
+    "text_dim": "#a3aebd",
+    "search_radius": 8,
+    "search_alpha": 0.07,
+    "search_border": 0.10,
+    "search_look": {
+      "height": 38,
+      "max_px": 500,
+      "color": "#181e28",
+      "focus_color": "accent",
+      "focus_ring": 1.5,
+      "drop_radius": 10,
+      "drop_ring": 0.10,
+      "item_radius": 6
+    },
+    "row_look": {
+      "height": 54,
+      "radius": 6,
+      "current": 0.10,
+      "current_color": "accent",
+      "current_bar": 3.0,
+      "separator": 0.04
+    },
+    "controls": {
+      "accent_primary": true,
+      "ghost_outline": 0.08,
+      "focus": {
+        "color": "accent",
+        "px": 2.0
+      }
+    },
+    "top_bar": {
+      "logo_text": "sora.rs",
+      "logo_in_bar": true
+    },
+    "tabular_digits": true
   }
 }

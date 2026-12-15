@@ -337,7 +337,13 @@ settings-mini-cover-bg-desc = Sampul lagu mengisi kartu mini player, diredupkan 
 settings-mini-cover-blur = Indeks blur sampul
 settings-mini-cover-opacity = Opasitas sampul
 settings-mini-lyrics = Tampilkan lirik
-settings-mini-lyrics-desc = Tampilkan lirik tersinkron di mini player dan picture in picture. Nyalakan atau matikan lewat tombol mikrofon atau L.
+settings-mini-lyrics-desc = Tampilkan lirik tersinkron atau bergulir otomatis di mini player dan picture in picture. Nyalakan atau matikan lewat tombol mikrofon atau L.
+settings-mini-lyrics-only = Lirik saja
+settings-mini-lyrics-only-desc = Sembunyikan kontrol pemutar dan sisakan lirik yang bergulir otomatis. Arahkan kursor untuk memunculkan kontrol lagi. Shift+L untuk beralih.
+settings-mini-opacity = Opasitas latar
+settings-mini-opacity-desc = Seberapa pekat mini player. Lebih rendah membuat desktop terlihat di balik lirik.
+settings-mini-hide-player = Sembunyikan pemutar
+settings-mini-show-player = Tampilkan pemutar
 settings-keep-on-top = Selalu di atas
 settings-keep-on-top-desc = Mini player tetap di atas jendela lain.
 settings-pill-mini-player-restart-desc = Gaya mini player berubah mulai dari peluncuran berikutnya.
@@ -602,7 +608,7 @@ settings-copy = Salin
 settings-copy-version-tip = Klik ganda untuk menyalin versi
 settings-version-copied = Versi disalin
 settings-log-files = Berkas log
-settings-log-files-desc = ytm-rs.log sesi ini dan ytm-rs.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
+settings-log-files-desc = sora.rs.log sesi ini dan sora.rs.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou, dan Better Lyrics TTML
 settings-about-themes-credit = Diadaptasi dari toko tema Better Lyrics; tiap kartu mencantumkan pembuatnya
 settings-background = Latar belakang
@@ -614,10 +620,3 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } unduhan dan terus bertambah
 }
 settings-counting-downloads = Menghitung jumlah unduhan…
-
-settings-mini-lyrics-only = Lirik saja
-settings-mini-lyrics-only-desc = Sembunyikan kontrol pemutar dan sisakan lirik yang bergulir otomatis. Arahkan kursor untuk memunculkan kontrol lagi. Shift+L untuk beralih.
-settings-mini-opacity = Opasitas latar
-settings-mini-opacity-desc = Seberapa pekat mini player. Lebih rendah membuat desktop terlihat di balik lirik.
-settings-mini-hide-player = Sembunyikan pemutar
-settings-mini-show-player = Tampilkan pemutar

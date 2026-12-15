@@ -343,12 +343,18 @@ settings-looking-for-fonts = Looking for fonts…
 ## Mini player
 
 settings-mini-lyrics = Show lyrics
-settings-mini-lyrics-desc = Show synced lyrics in the mini player and picture in picture. Toggle them there with the microphone button or L.
+settings-mini-lyrics-desc = Show synced or auto-scrolling lyrics in the mini player and picture in picture. Toggle them there with the microphone button or L.
+settings-mini-lyrics-only = Lyrics only
+settings-mini-lyrics-only-desc = Hide the player controls and keep just the auto-scrolling lyrics. Point at it to bring the controls back. Shift+L switches.
+settings-mini-opacity = Background opacity
+settings-mini-opacity-desc = How solid the mini player is. Lower lets the desktop show through behind the lyrics.
+settings-mini-hide-player = Hide player
+settings-mini-show-player = Show player
 settings-pill-mini-player-desc = Experimental. A small pill that shows its controls when you point at it. Double-click it for the full window.
 settings-pill-mini-player-desc-needs-opengl = Experimental. A small pill that shows its controls when you point at it. Needs OpenGL, not Vulkan.
 settings-mini-player = Mini player
 settings-auto-mini-player = Switch to mini player when unfocused
-settings-auto-mini-player-desc = When you switch to another app, the window becomes the mini player. Coming back to ytm-rs brings back the full window; clicking the mini player keeps it.
+settings-auto-mini-player-desc = When you switch to another app, the window becomes the mini player. Coming back to sora.rs brings back the full window; clicking the mini player keeps it.
 settings-pill-mini-player = Pill mini player
 settings-mini-autohide = Auto-hide controls
 settings-mini-swipe = Swipe to a corner
@@ -641,7 +647,7 @@ settings-copy = Copy
 settings-copy-version-tip = Double-click to copy the version
 settings-version-copied = Version copied
 settings-log-files = Log files
-settings-log-files-desc = This run's ytm-rs.log and the last run's ytm-rs.prev.log, to attach to a bug report.
+settings-log-files-desc = This run's sora.rs.log and the last run's sora.rs.prev.log, to attach to a bug report.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou and Better Lyrics TTML
 settings-about-themes-credit = Adapted from the Better Lyrics theme store; each card credits its creators
 settings-background = Background
@@ -654,10 +660,3 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
-
-settings-mini-lyrics-only = Lyrics only
-settings-mini-lyrics-only-desc = Hide the player controls and keep just the auto-scrolling lyrics. Point at it to bring the controls back. Shift+L switches.
-settings-mini-opacity = Background opacity
-settings-mini-opacity-desc = How solid the mini player is. Lower lets the desktop show through behind the lyrics.
-settings-mini-hide-player = Hide player
-settings-mini-show-player = Show player

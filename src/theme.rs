@@ -6,18 +6,20 @@ use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 
 // ------------------------------------------------------------------ colours
 
-/// Base surface under the animated background (seen while it fades in).
-const BG: Color32 = Color32::from_rgb(12, 10, 14);
-pub const TEXT: Color32 = Color32::from_rgb(242, 240, 245);
-const TEXT_DIM: Color32 = Color32::from_rgb(178, 172, 186);
-const TEXT_FAINT: Color32 = Color32::from_rgb(130, 124, 140);
-/// Light mode's counterparts.
-const BG_LIGHT: Color32 = Color32::from_rgb(246, 244, 248);
-const TEXT_LIGHT: Color32 = Color32::from_rgb(22, 20, 26);
-const TEXT_DIM_LIGHT: Color32 = Color32::from_rgb(86, 82, 94);
-const TEXT_FAINT_LIGHT: Color32 = Color32::from_rgb(124, 118, 132);
-/// Default accent until a cover provides one (YouTube Music red, slightly warm).
-pub const RED: Color32 = Color32::from_rgb(255, 48, 72);
+/// Base surface under the animated background (seen while it fades in, and on solid pages).
+const BG: Color32 = Color32::from_rgb(15, 19, 25);
+pub const TEXT: Color32 = Color32::from_rgb(238, 242, 246);
+const TEXT_DIM: Color32 = Color32::from_rgb(163, 174, 189);
+const TEXT_FAINT: Color32 = Color32::from_rgb(118, 131, 150);
+/// Light mode's warm editorial paper counterparts.
+const BG_LIGHT: Color32 = Color32::from_rgb(244, 243, 239);
+const TEXT_LIGHT: Color32 = Color32::from_rgb(20, 24, 31);
+const TEXT_DIM_LIGHT: Color32 = Color32::from_rgb(78, 87, 102);
+const TEXT_FAINT_LIGHT: Color32 = Color32::from_rgb(98, 109, 127);
+/// Default brand accent (horizon sky-teal) before cover or user overrides.
+pub const ACCENT: Color32 = Color32::from_rgb(79, 209, 197);
+/// Semantic coral-red for errors, destructive prompts, dislikes and liked hearts.
+pub const RED: Color32 = Color32::from_rgb(235, 72, 82);
 
 /// Light or dark, as the app picked it for what's being drawn (see `set_mode`): the
 /// colours below follow it. Now playing always draws dark, over the album art.
@@ -105,7 +107,7 @@ pub fn menu_fill() -> Color32 {
     let look = &crate::preset::active().app;
     // See-through only when what's behind is really frosted: menus have to stay readable.
     let alpha = if look.glass.menu.is_some() && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
-    let color = crate::preset::hex(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
+    let color = crate::preset::hex(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(24, 30, 39));
     with_alpha(color, alpha)
 }
 
@@ -119,7 +121,7 @@ pub fn menu_fill_solid() -> Color32 {
         return Color32::WHITE;
     }
     let look = &crate::preset::active().app;
-    let color = crate::preset::hex(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
+    let color = crate::preset::hex(&look.menu_color).unwrap_or(Color32::from_rgb(24, 30, 39));
     with_alpha(color, look.menu_look.alpha.max(0.85))
 }
 
@@ -130,7 +132,7 @@ pub fn menu_frame(style: &egui::Style) -> egui::Frame {
 
 /// Dialogs and cards that float over the page.
 pub fn surface_fill() -> Color32 {
-    filed(F_SURFACE).unwrap_or(if light() { Color32::from_rgb(252, 251, 253) } else { Color32::from_rgb(28, 24, 32) })
+    filed(F_SURFACE).unwrap_or(if light() { Color32::from_rgb(250, 249, 246) } else { Color32::from_rgb(22, 27, 35) })
 }
 
 pub fn luma(c: Color32) -> f32 {
@@ -225,7 +227,7 @@ impl FileTheme {
 pub fn theme_template(accent: Color32) -> String {
     let hex = |c: Color32| egui::ecolor::HexColor::Hex6(c).to_string();
     format!(
-        "# ytm-rs colours. One \"name = #rrggbb\" on each line.\n\
+        "# sora.rs colours. One \"name = #rrggbb\" on each line.\n\
          # Save the file and the app follows within a couple of seconds: no restart.\n\
          # Lines starting with # are ignored. Remove the # to use one.\n\
          \n\
@@ -245,8 +247,8 @@ pub fn theme_template(accent: Color32) -> String {
         hex(TEXT_DIM),
         hex(TEXT_FAINT),
         hex(BG),
-        hex(Color32::from_rgb(28, 24, 32)),
-        hex(Color32::from_rgb(38, 34, 42)),
+        hex(Color32::from_rgb(22, 27, 35)),
+        hex(Color32::from_rgb(24, 30, 39)),
     )
 }
 
@@ -1782,7 +1784,7 @@ fn visuals() -> egui::Visuals {
     v.window_fill = surface_fill();
     v.extreme_bg_color = glass(0.08);
     v.override_text_color = Some(text());
-    v.selection.bg_fill = with_alpha(RED, if light() { 0.3 } else { 0.5 });
+    v.selection.bg_fill = with_alpha(p.accent(ACCENT), if light() { 0.28 } else { 0.42 });
     v.hyperlink_color = text();
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     let pr = egui::CornerRadius::same(p.app.panel_radius.clamp(0.0, 32.0) as u8);
@@ -1818,7 +1820,7 @@ fn visuals() -> egui::Visuals {
         v.text_edit_bg_color = Some(glass(i.fill));
         v.widgets.inactive.corner_radius = egui::CornerRadius::same(i.radius.clamp(0.0, 28.0) as u8);
         if i.focus_px > 0.0 {
-            v.selection.stroke = egui::Stroke::new(i.focus_px, i.focus_white.filter(|_| !light()).map_or(p.accent(RED), |a| with_alpha(Color32::WHITE, a)));
+            v.selection.stroke = egui::Stroke::new(i.focus_px, i.focus_white.filter(|_| !light()).map_or(p.accent(ACCENT), |a| with_alpha(Color32::WHITE, a)));
         }
     }
     v

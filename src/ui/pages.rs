@@ -213,7 +213,7 @@ fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, tracks: &[Tra
     let shadow_at = ui.painter().add(egui::Shape::Noop);
     let resp = pill(ui, label, Some(glyph), true);
     if let Some([y, blur, a]) = crate::preset::active().app.header_play_shadow {
-        let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+        let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
         let s = egui::epaint::Shadow { offset: [0, y as i8], blur: blur as u8, spread: 0, color: theme::with_alpha(accent, a) };
         ui.painter().set(shadow_at, s.as_shape(resp.rect, egui::CornerRadius::same((resp.rect.height() / 2.0) as u8)));
     }
@@ -1540,7 +1540,7 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
     widgets::text_at(ui, pos2(x, rect.top() + 30.0), &if r.cancelled { crate::tr!("ui-stopping").to_owned() } else { tr!("ui-download-count-progress", done = r.done, total = r.total) }, theme::regular(12.5), theme::text_dim(), w);
     let bar = Rect::from_min_size(pos2(x, rect.bottom() - 12.0), vec2(w, 3.0));
     let f = theme::anim(ui.ctx(), ("download-run-bar", &r.key), r.done as f32 / r.total.max(1) as f32, 0.4);
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     p.rect_filled(bar, 1.5, theme::glass(0.1));
     p.rect_filled(Rect::from_min_size(bar.min, vec2(w * f, bar.height())), 1.5, accent);
     if r.cancelled {
@@ -3982,7 +3982,13 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-mini-lyrics-only"), Some(tr!("settings-mini-lyrics-only-desc")), |ui| {
             let mut only = app.mini.lyrics_only_on();
             if toggle(ui, &mut only, tr!("settings-mini-lyrics-only")).changed() {
-                app.mini.set_lyrics_only(ui.ctx(), only);
+                if only {
+                    app.mini.set_lyrics_only(ui.ctx(), true);
+                } else if app.mini.lyrics_on() {
+                    app.mini.set_lyrics_only(ui.ctx(), false);
+                } else {
+                    app.mini.lyrics_only = false;
+                }
             }
         });
         if opengl {
@@ -4233,10 +4239,10 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
                 return;
             }
             match &state {
-                Some(State::Ready { .. }) => restart = pill(ui, tr!("settings-restart-to-update"), Some(icon::SPARKLES), true).clicked(),
+                Some(State::Ready { .. }) => restart = pill(ui, tr!("settings-restart-to-update"), Some(icon::DOWNLOAD), true).clicked(),
                 // A Flatpak has nothing to download: Flatpak updates it.
                 Some(State::Available { url, .. }) if !crate::update::flatpak() => {
-                    if pill(ui, tr!("settings-download"), Some(icon::SPARKLES), true).clicked() {
+                    if pill(ui, tr!("settings-download"), Some(icon::DOWNLOAD), true).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     }
                 }
@@ -4858,7 +4864,7 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
     }
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
     ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, Color32::WHITE);
     let x = rect.left() + 38.0;
@@ -5017,7 +5023,7 @@ fn eq_bands(ui: &mut Ui, gains: &mut crate::audio::eq::Gains) -> bool {
     const GUTTER: f32 = 34.0;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 210.0), Sense::hover());
     let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let p = ui.painter();
     let top = rect.top() + 26.0;
     let bottom = rect.bottom() - 30.0;
@@ -5357,7 +5363,7 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let fade = if ui.is_enabled() { 1.0 } else { 0.4 };
     let off = theme::glass(0.16 + 0.06 * h);
     let off = if tl.outline { Color32::TRANSPARENT } else { off };
@@ -5445,7 +5451,7 @@ pub(super) fn slider_track_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, 
     resp.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), value as f64, name));
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged(), 0.12);
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::ACCENT);
     let x = |v: f32| egui::lerp(track.left()..=track.right(), (v - lo) / (hi - lo));
     let knob = pos2(x(value), track.center().y);
     let from = x(fill_from.unwrap_or(lo));
@@ -5510,17 +5516,28 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
                 .paint_at(ui, img);
         }
         None => {
-            // The built-in look has no screenshot: a small abstract of it instead.
-            painter.rect_filled(img, theme::corner(10.0), Color32::from_rgb(22, 18, 28));
-            let c = img.center();
-            painter.circle_filled(c - vec2(w * 0.18, 0.0), img_h * 0.42, theme::with_alpha(accent, 0.35));
-            painter.circle_filled(c + vec2(w * 0.2, img_h * 0.1), img_h * 0.36, theme::with_alpha(Color32::from_rgb(110, 80, 200), 0.3));
-            painter.rect_filled(Rect::from_center_size(c - vec2(w * 0.22, 0.0), Vec2::splat(img_h * 0.42)), 6.0, theme::glass_panel(0.25));
-            for (i, len) in [0.34f32, 0.42, 0.28].iter().enumerate() {
-                let y = c.y - img_h * 0.12 + i as f32 * img_h * 0.13;
-                let a = if i == 1 { 0.9 } else { 0.35 };
-                painter.rect_filled(Rect::from_min_size(pos2(c.x - w * 0.02, y), vec2(w * len, img_h * 0.07)), 4.0, theme::with_alpha(Color32::WHITE, a));
+            // The built-in editorial look has no JPEG cover: draw a miniature layout schematic.
+            let cr = theme::corner(10.0);
+            painter.rect_filled(img, cr, Color32::from_rgb(15, 19, 25));
+            let rail = Rect::from_min_max(img.min, pos2(img.left() + w * 0.22, img.bottom() - img_h * 0.16));
+            painter.rect_filled(rail, egui::CornerRadius { nw: cr as u8, sw: 0, ne: 0, se: 0 }, Color32::from_rgb(20, 25, 34));
+            painter.rect_filled(Rect::from_min_size(pos2(rail.left() + 5.0, rail.top() + img_h * 0.22), vec2(2.5, img_h * 0.11)), 1.0, accent);
+            let bar = Rect::from_min_max(pos2(img.left(), img.bottom() - img_h * 0.16), img.max);
+            painter.rect_filled(bar, egui::CornerRadius { nw: 0, ne: 0, sw: cr as u8, se: cr as u8 }, Color32::from_rgb(20, 25, 34));
+            painter.rect_filled(Rect::from_min_size(bar.min, vec2(w * 0.58, 2.0)), 0.0, accent);
+            let sleeve = Rect::from_min_size(pos2(rail.right() + w * 0.07, img.top() + img_h * 0.20), Vec2::splat(img_h * 0.42));
+            painter.rect_filled(sleeve, 5.0, Color32::from_rgb(28, 36, 48));
+            painter.rect_stroke(sleeve, 5.0, egui::Stroke::new(1.0, Color32::from_white_alpha(26)), egui::StrokeKind::Inside);
+            for (i, len) in [0.24f32, 0.30, 0.20].iter().enumerate() {
+                let y = sleeve.top() + img_h * 0.06 + i as f32 * img_h * 0.12;
+                let x = sleeve.right() + w * 0.06;
+                let a = if i == 1 { 0.92 } else { 0.32 };
+                if i == 1 {
+                    painter.rect_filled(Rect::from_min_size(pos2(x - 4.0, y), vec2(2.0, img_h * 0.07)), 1.0, accent);
+                }
+                painter.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w * len, img_h * 0.065)), 2.5, theme::with_alpha(Color32::WHITE, a));
             }
+            painter.rect_stroke(img, cr, egui::Stroke::new(1.0, Color32::from_white_alpha(22)), egui::StrokeKind::Inside);
         }
     }
     if h > 0.0 {
