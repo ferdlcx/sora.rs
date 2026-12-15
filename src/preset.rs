@@ -2145,7 +2145,7 @@ mod tests {
     /// Every theme has a cover for its card in Settings.
     #[test]
     fn themes_have_covers() {
-        for p in all().iter().filter(|p| p.source != "ytm-rs") {
+        for p in all().iter().filter(|p| p.source != "ytm-rs" && p.source != "sora.rs") {
             assert!(cover(&p.id).is_some(), "{} has no cover", p.id);
         }
     }

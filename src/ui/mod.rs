@@ -709,7 +709,7 @@ pub struct App {
     hires_mode: crate::hires::HiResMode,
     hires_provider: crate::hires::HiResProvider,
     hires_endpoint: String,
-    hires_test: Arc<std::sync::Mutex<Option<Option<Result<String, String>>>>>,
+    hires_test: Arc<std::sync::Mutex<Option<crate::hires::TestState>>>,
     picked_hires_folder: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>,
     backup_stream: bool,
     /// Settings › Playback › Find speakers on your network, which network speakers need.

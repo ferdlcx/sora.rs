@@ -150,6 +150,13 @@ impl Config {
     }
 }
 
+/// Status of a one-click Hi-Res source test in `Settings › Sound`.
+#[derive(Clone, Debug)]
+pub enum TestState {
+    Running,
+    Done(Result<String, String>),
+}
+
 /// Resolved lossless stream ready for `Backend`.
 pub enum ResolvedFlac {
     /// Progressive HTTP range stream (`Media::Feed`) with verified byte length.
@@ -168,8 +175,14 @@ struct Health {
     cooldown_until: Option<Instant>,
     /// Video IDs known to have no match under the current config.
     misses: HashSet<String>,
-    /// Cached `.flac` paths for `LocalFolder`: `(folder, scanned_at, files)`.
-    local_index: Option<(PathBuf, Instant, Vec<LocalEntry>)>,
+    /// Cached `.flac` paths for `LocalFolder`.
+    local_index: Option<LocalIndex>,
+}
+
+struct LocalIndex {
+    folder: PathBuf,
+    scanned_at: Instant,
+    entries: Vec<LocalEntry>,
 }
 
 #[derive(Clone)]
@@ -348,7 +361,7 @@ pub async fn test_endpoint(http: &reqwest::Client, provider: HiResProvider, endp
             }
             let url = format!("{base}/search/?s=daft%20punk&limit=1");
             let json = get_json(http, &url, TEST_TIMEOUT).await.map_err(|e| format!("{e:#}"))?;
-            let count = hifi_items(&json).map_or(0, Vec::len);
+            let count = hifi_items(&json).map_or(0, <[serde_json::Value]>::len);
             if count == 0 && json.get("data").is_none() && json.get("items").is_none() {
                 return Err("unexpected JSON schema".into());
             }
@@ -411,11 +424,12 @@ struct Candidate {
     is_hires: bool,
 }
 
-fn hifi_items(root: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+fn hifi_items(root: &serde_json::Value) -> Option<&[serde_json::Value]> {
     root.pointer("/data/items")
         .and_then(serde_json::Value::as_array)
         .or_else(|| root.pointer("/data/tracks/items").and_then(serde_json::Value::as_array))
         .or_else(|| root.get("items").and_then(serde_json::Value::as_array))
+        .map(Vec::as_slice)
 }
 
 async fn resolve_hifi(
@@ -640,13 +654,13 @@ fn resolve_local(health: &Mutex<Health>, folder: &Path, track: &Track) -> Option
         let fresh = h
             .local_index
             .as_ref()
-            .filter(|(dir, at, _)| dir == folder && at.elapsed() < Duration::from_secs(60))
-            .map(|(_, _, list)| list.clone());
+            .filter(|idx| idx.folder == folder && idx.scanned_at.elapsed() < Duration::from_secs(60))
+            .map(|idx| idx.entries.clone());
         match fresh {
             Some(list) => list,
             None => {
                 let list = scan_local_folder(folder);
-                h.local_index = Some((folder.to_path_buf(), Instant::now(), list.clone()));
+                h.local_index = Some(LocalIndex { folder: folder.to_path_buf(), scanned_at: Instant::now(), entries: list.clone() });
                 list
             }
         }

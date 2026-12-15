@@ -2917,7 +2917,7 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Sound › Lossless & Hi-Res source (keeps YouTube Music as the main source).
 fn settings_hires(app: &mut App, ui: &mut Ui) {
-    use crate::hires::{Config, HiResMode, HiResProvider};
+    use crate::hires::{Config, HiResMode, HiResProvider, TestState};
 
     if let Some(picked) = app.picked_hires_folder.lock().unwrap().take() {
         app.hires_endpoint = picked.display().to_string();
@@ -2978,10 +2978,10 @@ fn settings_hires(app: &mut App, ui: &mut Ui) {
 
             divider(ui);
             let test_state = app.hires_test.lock().unwrap().clone();
-            let testing = matches!(test_state, Some(None));
+            let testing = matches!(test_state, Some(TestState::Running));
             let status_note = match &test_state {
-                Some(Some(Ok(detail))) => Some(tr!("settings-hires-test-ok", detail = detail.as_str())),
-                Some(Some(Err(err))) => Some(tr!("settings-hires-test-failed", error = err.as_str())),
+                Some(TestState::Done(Ok(detail))) => Some(tr!("settings-hires-test-ok", detail = detail.as_str())),
+                Some(TestState::Done(Err(err))) => Some(tr!("settings-hires-test-failed", error = err.as_str())),
                 _ => None,
             };
 
@@ -3077,14 +3077,14 @@ fn settings_hires(app: &mut App, ui: &mut Ui) {
     }
     if run_test {
         let slot = app.hires_test.clone();
-        *slot.lock().unwrap() = Some(None);
+        *slot.lock().unwrap() = Some(TestState::Running);
         let http = app.backend.http();
         let provider = app.hires_provider;
         let endpoint = app.hires_endpoint.clone();
         let ctx = ui.ctx().clone();
         app.backend.spawn(async move {
             let res = crate::hires::test_endpoint(&http, provider, &endpoint).await;
-            *slot.lock().unwrap() = Some(Some(res));
+            *slot.lock().unwrap() = Some(TestState::Done(res));
             ctx.request_repaint();
         });
     }

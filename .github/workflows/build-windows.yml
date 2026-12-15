@@ -30,28 +30,24 @@ jobs:
           key: windows-sora-rs-x64
 
       - name: Run unit tests
+        shell: bash
         run: |
-          $ErrorActionPreference = "Continue"
-          $out = & cargo test 2>&1
-          $code = $LASTEXITCODE
-          $out | ForEach-Object { Write-Host "$_" }
-          if ($code -ne 0) {
-            $summary = ($out | ForEach-Object { "$_" } | Select-String -Pattern '^(error|thread .* panicked|failures:|test .* FAILED|  left:| right:)' | Select-Object -First 16) -join ' || '
-            Write-Host "::error title=cargo test failed::$summary"
-            exit $code
-          }
+          set -o pipefail
+          if ! cargo test --no-fail-fast 2>&1 | tee test.log; then
+            msg=$(grep -E 'error(\[|:)|panicked at|FAILED|assertion|left:|right:' test.log | head -n 25 | tr '\r\n' '  ' | sed 's/%/%25/g')
+            echo "::error title=cargo test failed::${msg:-$(tail -n 20 test.log | tr '\r\n' '  ' | sed 's/%/%25/g')}"
+            exit 1
+          fi
 
       - name: Run Clippy lint check
+        shell: bash
         run: |
-          $ErrorActionPreference = "Continue"
-          $out = & cargo clippy --all-targets -- -D warnings 2>&1
-          $code = $LASTEXITCODE
-          $out | ForEach-Object { Write-Host "$_" }
-          if ($code -ne 0) {
-            $summary = ($out | ForEach-Object { "$_" } | Select-String -Pattern '^(error|warning|\s*-->)' | Select-Object -First 20) -join ' || '
-            Write-Host "::error title=cargo clippy failed::$summary"
-            exit $code
-          }
+          set -o pipefail
+          if ! cargo clippy --all-targets -- -D warnings 2>&1 | tee clippy.log; then
+            msg=$(grep -E '^(error|warning)|-->' clippy.log | head -n 30 | tr '\r\n' '  ' | sed 's/%/%25/g')
+            echo "::error title=cargo clippy failed::${msg:-$(tail -n 20 clippy.log | tr '\r\n' '  ' | sed 's/%/%25/g')}"
+            exit 1
+          fi
 
       - name: Build release executable
         run: cargo build --release
