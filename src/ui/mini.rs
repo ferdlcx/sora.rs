@@ -1986,7 +1986,7 @@ fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, bg_alpha: f32, lyrics_on
         });
         app.mini.plain_max_scroll = (out.content_size.y - out.inner_rect.height()).max(0.0);
         if !auto_follow {
-            app.mini.plain_scroll_y = out.state.offset.y;
+            app.mini.plain_scroll_y = out.state.clamped_offset().y;
         }
         super::nowplaying::copied_toast(app, copied);
         return;
